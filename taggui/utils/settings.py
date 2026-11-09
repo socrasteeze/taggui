@@ -1,3 +1,5 @@
+import os
+
 from PySide6.QtCore import QSettings
 
 # Defaults for settings that are accessed from multiple places.
@@ -19,6 +21,12 @@ DEFAULT_SETTINGS = {
 
 
 def get_settings() -> QSettings:
+    # The test suite points this at a scratch file. Without it the tests
+    # would clear the real settings, which Qt's test mode does not redirect
+    # on Windows, where they live in the registry.
+    settings_path = os.environ.get('TAGGUI_SETTINGS_PATH')
+    if settings_path:
+        return QSettings(settings_path, QSettings.Format.IniFormat)
     settings = QSettings('taggui', 'taggui')
     return settings
 

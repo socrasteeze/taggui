@@ -6,8 +6,7 @@ without dragging in `AutoCaptioningModel`, and therefore torch. None of this
 needs it.
 """
 import re
-
-import onnxruntime
+from pathlib import Path
 
 # Tags that are punctuation faces rather than words, so their underscores are
 # meaningful and must not be turned into spaces.
@@ -23,6 +22,10 @@ def get_onnx_providers(use_gpu: bool, gpu_index: int = 0) -> list:
     installed (e.g. onnxruntime-gpu or onnxruntime-directml). Falls back to CPU
     otherwise, so this is safe even with the CPU-only onnxruntime package.
     """
+    # Imported here so the string helpers below stay usable from the image
+    # list model without loading ONNX Runtime at startup.
+    import onnxruntime
+
     available = onnxruntime.get_available_providers()
     providers = []
     if use_gpu:
@@ -49,3 +52,62 @@ def normalize_tag(tag: str) -> str:
     if tag in KAOMOJIS:
         return tag
     return tag.replace('_', ' ')
+
+
+def tag_key(tag: str, resolve=None) -> str:
+    """
+    The form two tags are compared in: case, underscores and repeated
+    whitespace are ignored. `resolve` (e.g. `TagVocab.resolve`) additionally
+    maps an alias to its canonical tag.
+    """
+    key = ' '.join(normalize_tag(tag.strip()).casefold().split())
+    if resolve is None:
+        return key
+    canonical = resolve(key)
+    if canonical == key:
+        # Tag list CSVs usually spell names with underscores.
+        canonical = resolve(key.replace(' ', '_'))
+    return tag_key(canonical)
+
+
+def dedupe_tags(tags: list[str], resolve=None) -> list[str]:
+    """Drop tags equal under `tag_key` to an earlier one."""
+    seen = set()
+    unique_tags = []
+    for tag in tags:
+        key = tag_key(tag, resolve)
+        if key not in seen:
+            seen.add(key)
+            unique_tags.append(tag)
+    return unique_tags
+
+
+def read_keep_list(path: str) -> set[str] | None:
+    """
+    Tag keys from a keep-list file with one tag per line. `None` when no file
+    is set, meaning every tag is kept.
+    """
+    if not path.strip():
+        return None
+    lines = Path(path.strip()).read_text(encoding='utf-8').splitlines()
+    return {tag_key(line) for line in lines if line.strip()}
+
+
+def select_tags(result: tuple[tuple, tuple],
+                other: tuple[tuple, tuple] | None = None,
+                keep: set[str] | None = None,
+                max_tags: int | None = None) -> tuple[tuple, tuple]:
+    """
+    Narrow one tagger's `(tags, probabilities)` to the tags a second tagger
+    (`other`) also returned and that are on the `keep` list, then cap the
+    count. Order and probabilities stay those of the first tagger.
+    """
+    other_keys = (None if other is None
+                  else {tag_key(tag) for tag in other[0]})
+    pairs = [(tag, probability) for tag, probability in zip(*result)
+             if (other_keys is None or tag_key(tag) in other_keys)
+             and (keep is None or tag_key(tag) in keep)][:max_tags]
+    if not pairs:
+        return (), ()
+    tags, probabilities = zip(*pairs)
+    return tags, probabilities

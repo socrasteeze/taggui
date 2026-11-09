@@ -220,6 +220,18 @@ class TestTagCleanup:
         assert model.remove_empty_tags() == 2
         assert model.images[0].tags == ['a', 'b']
 
+    def test_spelling_variants_count_as_duplicates(self, populated):
+        model = populated([['long_hair', 'smile', 'Long Hair', 'long  hair']])
+        assert model.remove_duplicate_tags() == 2
+        assert model.images[0].tags == ['long_hair', 'smile']
+
+    def test_aliases_are_merged_when_a_resolver_is_given(self, populated):
+        model = populated([['smile', 'smiling']])
+        assert model.remove_duplicate_tags() == 0
+        assert model.remove_duplicate_tags(
+            lambda text: 'smile' if text == 'smiling' else text) == 1
+        assert model.images[0].tags == ['smile']
+
     def test_a_clean_dataset_reports_nothing_removed(self, populated):
         model = populated([['a', 'b']])
         assert model.remove_duplicate_tags() == 0

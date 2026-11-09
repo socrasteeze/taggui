@@ -70,6 +70,14 @@ class PixaiTaggerModel:
             json.loads(preprocess_path.read_text(encoding='utf-8'))['stages'])
         self.tags, self.categories = self._read_tags(tags_path)
         self.category_thresholds = self._read_thresholds(thresholds_path)
+        # Per-tag arrays so a whole score vector is thresholded in numpy.
+        # float32 like the scores, so a score equal to its threshold passes.
+        self.is_not_rating_tag = (np.array(self.categories, dtype=int)
+                                  != RATING_CATEGORY)
+        self.tag_thresholds = np.array(
+            [self.category_thresholds.get(category,
+                                          DEFAULT_CATEGORY_THRESHOLD)
+             for category in self.categories], dtype=np.float32)
 
     @staticmethod
     def _read_tags(tags_path: Path) -> tuple[list[str], list[int]]:
@@ -136,22 +144,19 @@ class PixaiTaggerModel:
         tags_to_exclude = get_tags_to_exclude(
             tagger_settings['tags_to_exclude'])
 
-        tags_and_probabilities = []
-        for index, probability in enumerate(predictions[:len(self.tags)]):
-            category = self.categories[index]
-            if category == RATING_CATEGORY:
-                continue
-            if use_model_thresholds:
-                threshold = self.category_thresholds.get(
-                    category, DEFAULT_CATEGORY_THRESHOLD)
-            else:
-                threshold = minimum_probability
-            tag = self.tags[index]
-            if probability < threshold or tag in tags_to_exclude:
-                continue
-            tags_and_probabilities.append((tag, float(probability)))
-
-        tags_and_probabilities.sort(key=lambda pair: -pair[1])
+        predictions = predictions[:len(self.tags)]
+        if use_model_thresholds:
+            thresholds = self.tag_thresholds[:len(predictions)]
+        else:
+            thresholds = minimum_probability
+        indices = np.flatnonzero(
+            self.is_not_rating_tag[:len(predictions)]
+            & ~(predictions < thresholds))
+        # The stable sort keeps tied tags in vocabulary order.
+        indices = indices[np.argsort(-predictions[indices], kind='stable')]
+        tags_and_probabilities = [
+            (self.tags[index], float(predictions[index])) for index in indices
+            if self.tags[index] not in tags_to_exclude]
         tags_and_probabilities = tags_and_probabilities[
                                  :tagger_settings['max_tags']]
         if not tags_and_probabilities:

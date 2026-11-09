@@ -15,6 +15,7 @@ from PySide6.QtCore import (QAbstractListModel, QModelIndex, QRunnable, QSize,
 from PySide6.QtGui import QIcon, QImage, QImageReader, QPixmap
 from PySide6.QtWidgets import QMessageBox
 
+from auto_captioning.tag_utils import dedupe_tags
 from utils.dimension_cache import DimensionCache
 from utils.image import Image
 from utils.settings import DEFAULT_SETTINGS, get_settings
@@ -37,11 +38,14 @@ def get_file_paths(directory_path: Path) -> set[Path]:
     bucket processor is skipped so that backed-up originals are not reloaded.
     """
     file_paths = set()
-    for path in directory_path.iterdir():
-        if path.is_file():
-            file_paths.add(path)
-        elif path.is_dir() and path.name != BACKUP_DIRECTORY_NAME:
-            file_paths.update(get_file_paths(path))
+    # `scandir` reads each entry's type from the directory listing, where
+    # `Path.is_file()` costs a `stat` call per file.
+    with os.scandir(directory_path) as entries:
+        for entry in entries:
+            if entry.is_file():
+                file_paths.add(Path(entry.path))
+            elif entry.is_dir() and entry.name != BACKUP_DIRECTORY_NAME:
+                file_paths.update(get_file_paths(Path(entry.path)))
     return file_paths
 
 
@@ -626,17 +630,20 @@ class ImageListModel(QAbstractListModel):
                 changes[image_index] = old_tags
         self._commit_changes('Illustrious Tag Order', True, changes)
 
-    def remove_duplicate_tags(self) -> int:
+    def remove_duplicate_tags(self, resolve=None) -> int:
+        """
+        Tags differing only in case, underscores or spacing count as
+        duplicates. `resolve` (e.g. `TagVocab.resolve`) also merges aliases.
+        """
         changes: dict[int, list[str]] = {}
         removed_tag_count = 0
         for image_index, image in enumerate(self.images):
-            tag_count = len(image.tags)
-            unique_tag_count = len(set(image.tags))
-            if tag_count == unique_tag_count:
+            unique_tags = dedupe_tags(image.tags, resolve)
+            if len(unique_tags) == len(image.tags):
                 continue
-            old_tags = image.tags.copy()
-            removed_tag_count += tag_count - unique_tag_count
-            image.tags = list(dict.fromkeys(image.tags))
+            old_tags = image.tags
+            removed_tag_count += len(old_tags) - len(unique_tags)
+            image.tags = unique_tags
             changes[image_index] = old_tags
         self._commit_changes('Remove Duplicate Tags', True, changes)
         return removed_tag_count

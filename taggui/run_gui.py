@@ -9,6 +9,7 @@ from PySide6.QtGui import QImageReader
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from utils.settings import get_settings
+from utils.style import STYLE_SHEET
 from widgets.main_window import MainWindow
 
 
@@ -36,6 +37,7 @@ def run_gui():
     # The application display name is shown in the title bar.
     app.setApplicationDisplayName('TagGUI')
     app.setStyle('Fusion')
+    app.setStyleSheet(STYLE_SHEET)
     # Disable the allocation limit to allow loading large images.
     QImageReader.setAllocationLimit(0)
     main_window = MainWindow(app)

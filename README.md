@@ -195,6 +195,17 @@ per-category confidence thresholds the model ships with — character tags
 need a much higher bar than general tags — instead of the single `Minimum
 probability` value.
 
+`Cross-check with` (this fork): A second tagger to run on each image. Only
+tags that both taggers return are kept, which removes many wrong tags at the
+cost of a slower run and some missed ones. Each tagger applies its own
+thresholds, and `Maximum tags` is applied after the comparison.
+
+`Tags to keep` (this fork): A text file with one tag per line. When set, only
+tags listed in it are kept — for example a list of pose and framing tags.
+Case and underscores are ignored.
+
+Tagging an image again does not repeat tags it already has.
+
 Many of the other generation parameters are described in the
 [Hugging Face documentation](https://huggingface.co/docs/transformers/main/en/main_classes/text_generation#transformers.GenerationConfig).
 
@@ -312,6 +323,14 @@ You can nest parentheses and operators to create arbitrarily complex filters.
 - Select multiple images: Hold `Ctrl` or `Shift` and click the images
 - Select all images: `Ctrl`+`A`
 - Invert selection: `Ctrl`+`I`
+- `Layout` (this fork): show the images as a list, a free-flowing grid, or in
+  2 or 3 equal columns that follow the width of the pane. In the column
+  layouts the file name is shown on one line under each thumbnail, and the
+  shape picker next to `Layout` sets the thumbnail shape: 4:3 and 2:3 crop
+  every thumbnail to fill identical cells; 1:1 shows whole images in
+  Flickr-style justified rows, where the images of a row share one height
+  and together fill the width; `Auto shape` uses whichever of the three is
+  closest to the folder's typical image.
 - Right-clicking on an image will bring up the context menu, which includes
   actions such as copying and pasting tags and moving or copying selected
   images to another directory.

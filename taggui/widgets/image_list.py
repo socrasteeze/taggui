@@ -4,21 +4,23 @@ from functools import reduce
 from operator import or_
 from pathlib import Path
 
+from statistics import median
+
 from PySide6.QtCore import (QFile, QItemSelection, QItemSelectionModel,
-                            QItemSelectionRange, QModelIndex, QSize, QUrl, Qt,
-                            Signal, Slot)
-from PySide6.QtGui import QDesktopServices
+                            QItemSelectionRange, QModelIndex, QRect, QRectF,
+                            QSize, QUrl, Qt, Signal, Slot)
+from PySide6.QtGui import QDesktopServices, QPainter, QPainterPath
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget,
                                QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QListView, QMenu, QMessageBox, QVBoxLayout,
-                               QWidget)
+                               QListView, QMenu, QMessageBox, QStyle,
+                               QStyledItemDelegate, QVBoxLayout, QWidget)
 from pyparsing import (CaselessKeyword, CaselessLiteral, Group, OpAssoc,
                        ParseException, QuotedString, Suppress, Word,
                        infix_notation, nums, one_of, printables)
 
 from models.proxy_image_list_model import ProxyImageListModel
 from utils.image import Image
-from utils.settings import get_settings
+from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.settings_widgets import SettingsComboBox
 from utils.utils import get_confirmation_dialog_reply, pluralize
 
@@ -91,9 +93,91 @@ class FilterLineEdit(QLineEdit):
             return None
 
 
+# Image list layouts, and the fixed column count of those that have one.
+VIEW_MODES = ['List', 'Grid', '2 columns', '3 columns']
+COLUMN_COUNTS = {'2 columns': 2, '3 columns': 3}
+# Gap between neighbouring thumbnails in a fixed-column layout.
+COLUMN_CELL_PADDING = 12
+# Thumbnail shapes of a fixed-column layout, as width / height. Every cell
+# gets the same one; `None` picks the one closest to the folder's typical
+# image.
+CELL_SHAPES = {'Auto shape': None, '4:3': 4 / 3, '1:1': 1, '2:3': 2 / 3}
+
+
 class SelectionMode(str, Enum):
     DEFAULT = 'Default'
     TOGGLE = 'Toggle'
+
+
+class ColumnCellDelegate(QStyledItemDelegate):
+    """
+    Draws the items of a fixed-column layout as tidy cells: a thumbnail with
+    the file name on one line under it. The cells are either identical, or
+    justified rows of whole images. The default drawing leaves ragged rows and
+    captions at different heights.
+    """
+
+    def sizeHint(self, option, index) -> QSize:
+        view = self.parent()
+        if not view.columns:
+            return super().sizeHint(option, index)
+        if view.gridSize().isValid():
+            return view.gridSize()
+        return view.get_justified_cell_size(index)
+
+    def paint(self, painter: QPainter, option, index):
+        view = self.parent()
+        if not view.columns:
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing
+                               | QPainter.RenderHint.SmoothPixmapTransform)
+        padding = COLUMN_CELL_PADDING // 2
+        palette = option.palette
+        is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        if is_selected or option.state & QStyle.StateFlag.State_MouseOver:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(palette.highlight() if is_selected
+                             else palette.midlight())
+            painter.drawRoundedRect(option.rect.adjusted(1, 1, -1, -1), 6, 6)
+        metrics = option.fontMetrics
+        image_rect = option.rect.adjusted(padding, padding, -padding,
+                                          -padding - metrics.height())
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(QRectF(image_rect), 4, 4)
+        painter.setClipPath(clip_path)
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        sizes = icon.availableSizes() if icon else []
+        if sizes:
+            # Fill the cell and crop the overflow evenly from both sides. A
+            # justified cell already has the image's shape, so nothing of it
+            # is lost there.
+            pixmap = icon.pixmap(sizes[0]).scaled(
+                image_rect.size(),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation)
+            painter.drawPixmap(
+                image_rect.topLeft(), pixmap,
+                QRect((pixmap.width() - image_rect.width()) // 2,
+                      (pixmap.height() - image_rect.height()) // 2,
+                      image_rect.width(), image_rect.height()))
+        else:
+            # The thumbnail is still loading.
+            painter.fillRect(image_rect, palette.midlight())
+        painter.setClipping(False)
+        # The display text is the file name, then the tags on a second line.
+        name = (index.data(Qt.ItemDataRole.DisplayRole) or '').partition(
+            '\n')[0]
+        text_rect = QRect(image_rect.left(), image_rect.bottom() + 1,
+                          image_rect.width(), metrics.height())
+        painter.setPen(palette.highlightedText().color() if is_selected
+                       else palette.text().color())
+        painter.drawText(text_rect, Qt.AlignmentFlag.AlignCenter,
+                         metrics.elidedText(name,
+                                            Qt.TextElideMode.ElideMiddle,
+                                            text_rect.width()))
+        painter.restore()
 
 
 class ImageListView(QListView):
@@ -110,6 +194,12 @@ class ImageListView(QListView):
         # If the actual height of the image is greater than 3 times the width,
         # the image will be scaled down to fit.
         self.setIconSize(QSize(image_width, image_width * 3))
+        self.columns = 0
+        self.cell_aspect_ratio = 1
+        self.fixed_cell_aspect_ratio = None
+        self.setItemDelegate(ColumnCellDelegate(self))
+        proxy_image_list_model.modelReset.connect(
+            self.update_cell_aspect_ratio)
 
         invert_selection_action = self.addAction('Invert Selection')
         invert_selection_action.setShortcut('Ctrl+I')
@@ -166,6 +256,96 @@ class ImageListView(QListView):
 
     def contextMenuEvent(self, event):
         self.context_menu.exec_(event.globalPos())
+
+    def set_columns(self, columns: int):
+        """
+        Show thumbnails in a fixed number of equal-width columns that follow
+        the width of the list. 0 leaves the layout to the view mode.
+        """
+        self.columns = columns
+        # A scroll bar that comes and goes would change the available width
+        # and, with it, the layout that decides whether it is needed.
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn if columns
+            else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.update_cell_aspect_ratio()
+        self.fit_columns()
+
+    @Slot()
+    def update_cell_aspect_ratio(self):
+        """
+        Give every cell of a fixed-column layout one shape: the chosen one, or
+        else the one closest to the folder's typical image, so that as little
+        as possible is cropped.
+        """
+        if self.fixed_cell_aspect_ratio:
+            self.cell_aspect_ratio = self.fixed_cell_aspect_ratio
+        else:
+            images = self.proxy_image_list_model.sourceModel().images
+            aspect_ratios = [image.dimensions[0] / image.dimensions[1]
+                             for image in images
+                             if image.dimensions and image.dimensions[1]]
+            typical_aspect_ratio = (median(aspect_ratios) if aspect_ratios
+                                    else 1)
+            self.cell_aspect_ratio = min(
+                filter(None, CELL_SHAPES.values()),
+                key=lambda aspect_ratio: abs(aspect_ratio
+                                             - typical_aspect_ratio))
+        if self.columns:
+            self.fit_columns()
+
+    def fit_columns(self):
+        if not self.columns:
+            self.setGridSize(QSize())
+            return
+        if self.cell_aspect_ratio == 1:
+            # Justified rows: each cell gets its size from the delegate.
+            self.setGridSize(QSize())
+            self.scheduleDelayedItemsLayout()
+            return
+        # One pixel short of the full width, or the last column wraps.
+        cell_width = (self.viewport().width() - 1) // self.columns
+        image_width = max(cell_width - COLUMN_CELL_PADDING, 1)
+        image_height = round(image_width / self.cell_aspect_ratio)
+        # One line under the thumbnail for the file name.
+        self.setGridSize(QSize(
+            cell_width, image_height + self.fontMetrics().height()
+            + COLUMN_CELL_PADDING))
+
+    def get_justified_cell_size(self, index: QModelIndex) -> QSize:
+        """
+        The cell of an image in a Flickr-style justified row: the images of a
+        row are shown whole at one height, chosen so that together they fill
+        the width of the list.
+        """
+        model = index.model()
+        first_row = index.row() - index.row() % self.columns
+        aspect_ratios = []
+        for row in range(first_row,
+                         min(first_row + self.columns, model.rowCount())):
+            dimensions = model.index(row, 0).data(
+                Qt.ItemDataRole.UserRole).dimensions
+            aspect_ratio = (dimensions[0] / dimensions[1]
+                            if dimensions and dimensions[1] else 1)
+            # Clamped so one extreme image cannot squeeze the rest of its row.
+            aspect_ratios.append(min(max(aspect_ratio, 1 / 3), 3))
+        # A last row that is not full is sized as if squares completed it.
+        total_aspect_ratio = (sum(aspect_ratios) + self.columns
+                              - len(aspect_ratios))
+        # One pixel short of the full width, or the last column wraps.
+        images_width = (self.viewport().width() - 1
+                        - self.columns * COLUMN_CELL_PADDING)
+        image_height = max(images_width / total_aspect_ratio, 1)
+        return QSize(
+            int(aspect_ratios[index.row() - first_row] * image_height)
+            + COLUMN_CELL_PADDING,
+            int(image_height) + self.fontMetrics().height()
+            + COLUMN_CELL_PADDING)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.columns:
+            self.fit_columns()
 
     @Slot()
     def invert_selection(self):
@@ -346,13 +526,34 @@ class ImageList(QDockWidget):
 
         self.filter_line_edit = FilterLineEdit()
         selection_mode_layout = QHBoxLayout()
-        selection_mode_label = QLabel('Selection mode')
         self.selection_mode_combo_box = SettingsComboBox(
             key='image_list_selection_mode')
         self.selection_mode_combo_box.addItems(list(SelectionMode))
-        selection_mode_layout.addWidget(selection_mode_label)
+        # The two pickers share the row equally and have no labels, so the
+        # tooltips say what they are.
+        self.selection_mode_combo_box.setToolTip('Selection mode')
         selection_mode_layout.addWidget(self.selection_mode_combo_box,
                                         stretch=1)
+        saved_view_mode = get_settings().value(
+            'image_list_view_mode',
+            defaultValue=DEFAULT_SETTINGS['image_list_view_mode'], type=str)
+        self.view_mode_combo_box = SettingsComboBox(
+            key='image_list_view_mode')
+        self.view_mode_combo_box.addItems(VIEW_MODES)
+        self.view_mode_combo_box.setToolTip('Layout')
+        # Settings saved by earlier versions are lower case.
+        self.view_mode_combo_box.setCurrentIndex(max(
+            self.view_mode_combo_box.findText(
+                saved_view_mode, Qt.MatchFlag.MatchFixedString), 0))
+        selection_mode_layout.addWidget(self.view_mode_combo_box, stretch=1)
+        self.cell_shape_combo_box = SettingsComboBox(
+            key='image_list_cell_shape')
+        self.cell_shape_combo_box.addItems(list(CELL_SHAPES))
+        self.cell_shape_combo_box.setToolTip(
+            'Thumbnail shape in the column layouts. 4:3 and 2:3 crop the '
+            'image to fill identical cells; 1:1 shows whole images in '
+            'justified rows.')
+        selection_mode_layout.addWidget(self.cell_shape_combo_box, stretch=1)
         self.list_view = ImageListView(self, proxy_image_list_model,
                                        tag_separator, image_width)
         self.image_index_label = QLabel()
@@ -368,6 +569,15 @@ class ImageList(QDockWidget):
         self.selection_mode_combo_box.currentTextChanged.connect(
             self.set_selection_mode)
         self.set_selection_mode(self.selection_mode_combo_box.currentText())
+        self.view_mode_combo_box.currentTextChanged.connect(
+            self.set_view_mode)
+        self.cell_shape_combo_box.currentTextChanged.connect(
+            self.set_cell_shape)
+        self.set_cell_shape(self.cell_shape_combo_box.currentText())
+
+    def set_cell_shape(self, shape: str):
+        self.list_view.fixed_cell_aspect_ratio = CELL_SHAPES.get(shape)
+        self.list_view.update_cell_aspect_ratio()
 
     def set_selection_mode(self, selection_mode: str):
         if selection_mode == SelectionMode.DEFAULT:
@@ -378,8 +588,8 @@ class ImageList(QDockWidget):
                 QAbstractItemView.SelectionMode.MultiSelection)
 
     def set_view_mode(self, mode: str):
-        """Switch between list and icon/grid views."""
-        if mode == 'grid':
+        """Switch between the list, free-flowing grid and column layouts."""
+        if mode.lower() != 'list':
             self.list_view.setViewMode(QListView.ViewMode.IconMode)
             self.list_view.setWrapping(True)
             self.list_view.setFlow(QListView.Flow.LeftToRight)
@@ -393,6 +603,9 @@ class ImageList(QDockWidget):
             self.list_view.setFlow(QListView.Flow.TopToBottom)
             self.list_view.setWordWrap(True)
             self.list_view.setUniformItemSizes(False)
+        self.list_view.set_columns(COLUMN_COUNTS.get(mode, 0))
+        # The shape only applies to the column layouts.
+        self.cell_shape_combo_box.setEnabled(mode in COLUMN_COUNTS)
 
     @Slot()
     def update_image_index_label(self, proxy_image_index: QModelIndex):

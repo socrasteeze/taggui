@@ -503,24 +503,21 @@ class MainWindow(QMainWindow):
         self.start_tokenizer_load()
 
     def apply_image_list_view_mode(self):
-        mode = self.settings.value(
-            'image_list_view_mode',
-            defaultValue=DEFAULT_SETTINGS['image_list_view_mode'], type=str)
-        self.image_list.set_view_mode(mode)
+        self.image_list.set_view_mode(
+            self.image_list.view_mode_combo_box.currentText())
 
     @Slot()
     def set_list_view_mode(self):
-        self.settings.setValue('image_list_view_mode', 'list')
-        self.apply_image_list_view_mode()
+        self.image_list.view_mode_combo_box.setCurrentText('List')
 
     @Slot()
     def set_grid_view_mode(self):
-        self.settings.setValue('image_list_view_mode', 'grid')
-        self.apply_image_list_view_mode()
+        self.image_list.view_mode_combo_box.setCurrentText('Grid')
 
     @Slot()
     def remove_duplicate_tags(self):
-        removed_tag_count = self.image_list_model.remove_duplicate_tags()
+        removed_tag_count = self.image_list_model.remove_duplicate_tags(
+            self.vocab.resolve)
         message_box = QMessageBox()
         message_box.setWindowTitle('Remove Duplicate Tags')
         message_box.setIcon(QMessageBox.Icon.Information)

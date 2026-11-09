@@ -47,25 +47,25 @@ class WdTaggerModel:
                     self.general_tags_indices.append(index)
                 elif category == '4':
                     self.character_tags_indices.append(index)
+        self.is_not_rating_tag = np.ones(len(self.tags), dtype=bool)
+        self.is_not_rating_tag[self.rating_tags_indices] = False
 
     def _tags_from_probabilities(
             self, probabilities: np.ndarray,
             wd_tagger_settings: dict) -> tuple[tuple, tuple]:
-        tags = [tag for index, tag in enumerate(self.tags)
-                if index not in self.rating_tags_indices]
-        probabilities = np.array([
-            probability for index, probability in enumerate(probabilities)
-            if index not in self.rating_tags_indices
-        ])
+        # Thresholding the whole vocabulary in numpy leaves only the few
+        # surviving tags to handle in Python. The stable sort keeps tied tags
+        # in vocabulary order.
+        probabilities = probabilities[:len(self.tags)]
+        indices = np.flatnonzero(
+            self.is_not_rating_tag[:len(probabilities)]
+            & ~(probabilities < wd_tagger_settings['min_probability']))
+        indices = indices[np.argsort(-probabilities[indices], kind='stable')]
         tags_to_exclude = get_tags_to_exclude(
             wd_tagger_settings['tags_to_exclude'])
-        tags_and_probabilities = []
-        for tag, probability in zip(tags, probabilities):
-            if (probability < wd_tagger_settings['min_probability']
-                    or tag in tags_to_exclude):
-                continue
-            tags_and_probabilities.append((tag, probability))
-        tags_and_probabilities.sort(key=lambda x: x[1], reverse=True)
+        tags_and_probabilities = [
+            (self.tags[index], probabilities[index]) for index in indices
+            if self.tags[index] not in tags_to_exclude]
         tags_and_probabilities = tags_and_probabilities[
                                  :wd_tagger_settings['max_tags']]
         if tags_and_probabilities:

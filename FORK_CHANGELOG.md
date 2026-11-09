@@ -25,6 +25,8 @@ Merge map (every fork-only file and upstream touchpoint): [`FORK_NOTES.md`](FORK
 
 ## Correctness fixes
 
+- Running the test suite on Windows no longer clears the app's saved
+  settings: tests now use a scratch settings file (`TAGGUI_SETTINGS_PATH`)
 - Illustrious reorder no longer alphabetises within a category, so tagger
   confidence ordering survives it — and it now actually distinguishes
   character and series tags (see below)
@@ -39,6 +41,11 @@ Merge map (every fork-only file and upstream touchpoint): [`FORK_NOTES.md`](FORK
 
 ## Speed / large datasets
 
+- Tagger output is thresholded in numpy instead of a Python loop over the
+  whole vocabulary (about 1.9 ms to 0.06 ms per image on a 10.8k-tag list)
+- A tagger batch's images are decoded and resized in parallel
+- Folder scan reads file types from the directory listing instead of one
+  `stat` per file (2.0 s to 0.3 s for 40,000 files on a local disk)
 - Thumbnail memory is bounded — previously one decoded thumbnail was retained
   per image for the lifetime of the directory
 - Tag edits signal only the rows that changed, not everything between the
@@ -64,6 +71,19 @@ Merge map (every fork-only file and upstream touchpoint): [`FORK_NOTES.md`](FORK
 
 ## Caption profiles & tagging UX
 
+- **Cross-check with** (tagger settings): run a second tagger and keep only
+  the tags both return; **Tags to keep** limits output to tags in a text file
+- Tagging an image again no longer repeats tags it already has
+- **Remove Duplicate Tags** treats case, underscore and spacing variants as
+  duplicates, and merges aliases when a tag list is loaded
+- Images pane **Layout** picker: list, grid, 2 columns or 3 columns. Column
+  layouts show the file name on one line under each thumbnail. A shape
+  picker sets the thumbnail shape: 4:3 and 2:3 crop to fill identical cells,
+  1:1 shows whole images in Flickr-style justified rows, `Auto shape`
+  follows the folder's typical image
+- The selection mode, layout and shape pickers share the row equally,
+  without labels
+- Rounded, palette-based styling for inputs, buttons, lists and progress bars
 - Caption profiles: SDXL (general), Illustrious XL, FLUX.2 Klein 9B,
   FLUX.1 Krea — Tools menu + Settings
 - Per-profile token limit **and tokenizer** (CLIP 75 vs T5/Qwen 512).

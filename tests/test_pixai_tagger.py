@@ -312,3 +312,31 @@ def test_the_tagger_shares_the_tagger_settings_panel():
     from auto_captioning.models_list import is_tagger_model_id
 
     assert is_tagger_model_id('deepghs/pixai-tagger-v0.9-onnx')
+
+
+def test_selection_matches_a_plain_loop_on_random_scores(build_model,
+                                                         write_thresholds):
+    """The numpy path must pick exactly what the per-tag loop picked."""
+    write_thresholds([(0, 0.3, 'general'), (4, 0.7, 'character')])
+    generator = np.random.default_rng(0)
+    for use_model_thresholds in (True, False):
+        for _ in range(100):
+            # One decimal place, so ties and exact-threshold scores are common.
+            scores = (generator.integers(0, 11, len(TAG_ROWS))
+                      .astype(np.float32) / 10)
+            model = build_model(scores=list(scores))
+            expected = []
+            for (name, category), score in zip(TAG_ROWS, scores):
+                threshold = np.float32({0: 0.3, 4: 0.7}[category]
+                                       if use_model_thresholds
+                                       and category != RATING_CATEGORY
+                                       else 0.4)
+                if (category != RATING_CATEGORY and not score < threshold
+                        and name != 'smile'):
+                    expected.append((name.replace('_', ' '), float(score)))
+            expected.sort(key=lambda pair: -pair[1])
+            tags, probabilities = model.generate_tags(
+                np.zeros((1, 3, 8, 8), np.float32),
+                settings(use_model_thresholds=use_model_thresholds,
+                         tags_to_exclude='smile', max_tags=3))
+            assert list(zip(tags, probabilities)) == expected[:3]

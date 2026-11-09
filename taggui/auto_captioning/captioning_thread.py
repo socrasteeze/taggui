@@ -1,3 +1,4 @@
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -7,6 +8,7 @@ from time import perf_counter
 from PIL import UnidentifiedImageError
 from PySide6.QtCore import QModelIndex, QThread, Qt, Signal
 
+from auto_captioning.tag_utils import read_keep_list, select_tags, tag_key
 from models.image_list_model import ImageListModel
 from utils.enums import CaptionPosition
 from utils.image import Image
@@ -40,6 +42,12 @@ def add_caption_to_tags(tags: list[str], caption: str,
         return tags
     tag_separator = get_tag_separator()
     new_tags = caption.split(tag_separator)
+    if caption_position in (CaptionPosition.BEFORE_FIRST_TAG,
+                            CaptionPosition.AFTER_LAST_TAG):
+        # Tagging an image again must not repeat the tags it already has.
+        existing_keys = {tag_key(tag) for tag in tags}
+        new_tags = [tag for tag in new_tags
+                    if tag_key(tag) not in existing_keys]
     tags = tags.copy()
     if caption_position == CaptionPosition.BEFORE_FIRST_TAG:
         tags[:0] = new_tags
@@ -110,6 +118,31 @@ class CaptioningThread(QThread):
             self.clear_console_text_edit_requested.emit()
             print('Select a model to caption with.')
             return
+        is_tagger = is_tagger_model_id(model_id)
+        tagger_settings = self.caption_settings.get('wd_tagger_settings', {})
+        cross_check_model_id = tagger_settings.get('cross_check_model_id', '')
+        if not is_tagger or cross_check_model_id == model_id:
+            cross_check_model_id = ''
+        keep = None
+        error_message = None
+        if is_tagger:
+            try:
+                keep = read_keep_list(tagger_settings.get('keep_list_path', ''))
+            except (OSError, ValueError) as exception:
+                error_message = f'Could not read the tags to keep: {exception}'
+            if keep is not None and not keep:
+                # An empty keep list would silently discard every tag.
+                error_message = 'The tags to keep file has no tags in it.'
+        if cross_check_model_id and not is_tagger_model_id(
+                cross_check_model_id):
+            error_message = (f'{cross_check_model_id} is not a tagger, so it '
+                             f'cannot be used to cross-check tags.')
+        if error_message:
+            # Reported before any model is loaded.
+            self.is_error = True
+            self.clear_console_text_edit_requested.emit()
+            print(error_message)
+            return
         model_class = get_model_class(model_id)
         model = model_class(
             captioning_thread_=self, caption_settings=self.caption_settings)
@@ -121,6 +154,10 @@ class CaptioningThread(QThread):
             return
         model.load_processor_and_model()
         model.monkey_patch_after_loading()
+        cross_check_model = None
+        if cross_check_model_id:
+            cross_check_model = self._load_cross_check_model(
+                get_model_class(cross_check_model_id), cross_check_model_id)
         if self.is_canceled:
             print('Canceled captioning.')
             return
@@ -133,10 +170,12 @@ class CaptioningThread(QThread):
         print(captioning_message)
         caption_position = self.caption_settings['caption_position']
 
-        if is_tagger_model_id(model_id) and selected_image_count > 1:
+        if is_tagger and (selected_image_count > 1 or cross_check_model
+                          or keep is not None):
             self._run_wd_batched(model, caption_position,
                                  are_multiple_images_selected,
-                                 captioning_start_datetime)
+                                 captioning_start_datetime,
+                                 cross_check_model, keep)
             return
 
         # Prefetch the next image's inputs on a worker while the GPU generates.
@@ -196,43 +235,99 @@ class CaptioningThread(QThread):
                   f'({average_captioning_duration:.1f} s/image) at '
                   f'{captioning_end_datetime.strftime("%Y-%m-%d %H:%M:%S")}.')
 
+    def _load_cross_check_model(self, model_class, model_id: str):
+        cross_check_model = model_class(
+            captioning_thread_=self,
+            caption_settings={**self.caption_settings, 'model_id': model_id})
+        directory_path = self.models_directory_path
+        if directory_path and (directory_path / model_id
+                               / 'selected_tags.csv').is_file():
+            cross_check_model.model_id = str(directory_path / model_id)
+        print(f'Loading {cross_check_model.model_id} to cross-check tags...')
+        # shortcut: loaded again on every run, cache it on the auto-captioner
+        # next to the main model if that wait becomes a nuisance.
+        cross_check_model.model = cross_check_model.get_model()
+        return cross_check_model
+
     def _run_wd_batched(self, model, caption_position,
                         are_multiple_images_selected,
-                        captioning_start_datetime):
+                        captioning_start_datetime, cross_check_model=None,
+                        keep: set[str] | None = None):
         selected_image_count = len(self.selected_image_indices)
         processed = 0
         batch_size = get_wd_batch_size(model, self.caption_settings)
-        for batch_start in range(0, selected_image_count, batch_size):
-            if self.is_canceled:
-                print('Canceled captioning.')
-                return
-            batch_indices = self.selected_image_indices[
-                batch_start:batch_start + batch_size]
-            prepared = []
-            for image_index in batch_indices:
-                image: Image = self.image_list_model.data(
-                    image_index, Qt.ItemDataRole.UserRole)
-                try:
-                    model_inputs = model.get_model_inputs('', image)
-                except UnidentifiedImageError:
-                    print(f'Skipping {image.path.name} because its file '
-                          'format is not supported or it is a corrupted '
-                          'image.')
+        taggers = [model]
+        if cross_check_model is not None:
+            taggers.append(cross_check_model)
+            batch_size = min(batch_size, get_wd_batch_size(
+                cross_check_model, self.caption_settings))
+        tagger_settings = self.caption_settings['wd_tagger_settings']
+        # The tag limit is applied after cross-checking, so a tag one tagger
+        # ranks low is still there to be compared.
+        uncapped_settings = {**tagger_settings, 'max_tags': sys.maxsize}
+
+        def prepare(image: Image) -> list | None:
+            # shortcut: each tagger decodes the image itself, share the
+            # decoded image if two-tagger runs turn out decode-bound.
+            try:
+                return [tagger.get_model_inputs('', image)
+                        for tagger in taggers]
+            except UnidentifiedImageError:
+                return None
+
+        # Decoding and resizing release the GIL, so a batch's images are
+        # prepared in parallel instead of one at a time.
+        with ThreadPoolExecutor(
+                max_workers=min(batch_size, os.cpu_count() or 4)) as pool:
+            for batch_start in range(0, selected_image_count, batch_size):
+                if self.is_canceled:
+                    print('Canceled captioning.')
+                    return
+                batch_indices = self.selected_image_indices[
+                    batch_start:batch_start + batch_size]
+                images = [self.image_list_model.data(image_index,
+                                                     Qt.ItemDataRole.UserRole)
+                          for image_index in batch_indices]
+                prepared = []
+                for image_index, image, model_inputs in zip(
+                        batch_indices, images, pool.map(prepare, images)):
+                    if model_inputs is None:
+                        print(f'Skipping {image.path.name} because its file '
+                              'format is not supported or it is a corrupted '
+                              'image.')
+                        continue
+                    prepared.append((image_index, image, model_inputs))
+                if not prepared:
                     continue
-                prepared.append((image_index, image, model_inputs))
-            if not prepared:
-                continue
-            captions = model.generate_captions_batch(
-                [item[2] for item in prepared])
-            for (image_index, image, _), (caption, console_output_caption) in (
-                    zip(prepared, captions)):
-                tags = add_caption_to_tags(image.tags, caption,
-                                           caption_position)
-                self.caption_generated.emit(image_index, caption, tags)
-                processed += 1
-                if are_multiple_images_selected:
-                    self.progress_bar_update_requested.emit(processed)
-                print(f'{image.path.name}:\n{console_output_caption}')
+                if cross_check_model is None and keep is None:
+                    captions = model.generate_captions_batch(
+                        [item[2][0] for item in prepared])
+                else:
+                    results = model.model.generate_tags_batch(
+                        [item[2][0] for item in prepared], uncapped_settings)
+                    if cross_check_model is None:
+                        other_results = [None] * len(results)
+                    else:
+                        other_results = (
+                            cross_check_model.model.generate_tags_batch(
+                                [item[2][1] for item in prepared],
+                                uncapped_settings))
+                    captions = [
+                        model._format_caption(*select_tags(
+                            result, other_result, keep,
+                            tagger_settings['max_tags']))
+                        for result, other_result in zip(results,
+                                                        other_results)]
+                for (image_index, image, _), (
+                        caption, console_output_caption) in zip(prepared,
+                                                                captions):
+                    tags = add_caption_to_tags(image.tags, caption,
+                                               caption_position)
+                    self.caption_generated.emit(image_index, caption, tags)
+                    processed += 1
+                    if are_multiple_images_selected:
+                        self.progress_bar_update_requested.emit(processed)
+                    print(f'{image.path.name}:\n{console_output_caption}')
         captioning_end_datetime = datetime.now()
         total_captioning_duration = ((captioning_end_datetime
                                       - captioning_start_datetime)

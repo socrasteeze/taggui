@@ -3,10 +3,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, Qt, Signal, Slot
 from PySide6.QtGui import QFontMetrics, QTextCursor
-from PySide6.QtWidgets import (QAbstractScrollArea, QDockWidget, QFormLayout,
-                               QFrame, QHBoxLayout, QLabel, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QScrollArea,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QDockWidget,
+                               QFileDialog, QFormLayout, QFrame, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QScrollArea, QStyle, QVBoxLayout,
+                               QWidget)
 
 from auto_captioning.captioning_thread import (WD_DEFAULT_BATCH_SIZE,
                                                CaptioningThread)
@@ -24,6 +25,10 @@ from utils.settings_widgets import (FocusedScrollSettingsComboBox,
                                     SettingsPlainTextEdit)
 from utils.utils import pluralize
 from widgets.image_list import ImageList
+
+
+# First entry of the cross-check model list.
+NO_CROSS_CHECK = 'None'
 
 
 def set_text_edit_height(text_edit: QPlainTextEdit, line_count: int):
@@ -66,7 +71,8 @@ class CaptionSettingsForm(QVBoxLayout):
         # `setEditable()` must be called before `addItems()` to preserve any
         # custom model that was set.
         self.model_combo_box.setEditable(True)
-        self.model_combo_box.addItems(self.get_local_model_paths())
+        local_model_paths = self.get_local_model_paths()
+        self.model_combo_box.addItems(local_model_paths)
         self.model_combo_box.addItems(MODELS)
         self._disable_group_separators()
         self.prompt_text_edit = SettingsPlainTextEdit(key='prompt')
@@ -158,6 +164,34 @@ class CaptionSettingsForm(QVBoxLayout):
             QFormLayout.RowWrapPolicy.WrapAllRows)
         tags_to_exclude_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.cross_check_combo_box = FocusedScrollSettingsComboBox(
+            key='wd_tagger_cross_check_model_id')
+        self.cross_check_combo_box.addItems(
+            [NO_CROSS_CHECK] + [model_id for model_id
+                                in local_model_paths + MODELS
+                                if is_tagger_model_id(model_id)])
+        self.cross_check_combo_box.setToolTip(
+            'Also run a second tagger and keep only the tags both of them '
+            'return. Fewer wrong tags, at the cost of a slower run and some '
+            'missed ones.')
+        tags_to_exclude_form.addRow('Cross-check with',
+                                    self.cross_check_combo_box)
+        self.keep_list_line_edit = SettingsLineEdit(
+            key='wd_tagger_keep_list_path')
+        self.keep_list_line_edit.setClearButtonEnabled(True)
+        self.keep_list_line_edit.setPlaceholderText(
+            'Text file with one tag per line')
+        self.keep_list_line_edit.setToolTip(
+            'When set, only tags listed in this file are kept. Case and '
+            'underscores are ignored.')
+        browse_action = self.keep_list_line_edit.addAction(
+            QApplication.style().standardIcon(
+                QStyle.StandardPixmap.SP_DirOpenIcon),
+            QLineEdit.ActionPosition.TrailingPosition)
+        browse_action.setToolTip('Choose a file')
+        browse_action.triggered.connect(self.choose_keep_list_file)
+        tags_to_exclude_form.addRow('Tags to keep',
+                                    self.keep_list_line_edit)
         self.tags_to_exclude_text_edit = SettingsPlainTextEdit(
             key='wd_tagger_tags_to_exclude')
         tags_to_exclude_form.addRow('Tags to exclude',
@@ -271,6 +305,15 @@ class CaptionSettingsForm(QVBoxLayout):
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
         if not self.is_bitsandbytes_available:
             self.load_in_4_bit_check_box.setChecked(False)
+
+    @Slot()
+    def choose_keep_list_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            caption='Select the tags to keep file',
+            dir=self.keep_list_line_edit.text(),
+            filter='Text files (*.txt);;All files (*)')
+        if path:
+            self.keep_list_line_edit.setText(path)
 
     def get_local_model_paths(self) -> list[str]:
         models_directory_path = self.settings.value(
@@ -390,7 +433,11 @@ class CaptionSettingsForm(QVBoxLayout):
                 'use_model_thresholds':
                     self.use_model_thresholds_check_box.isChecked(),
                 'tags_to_exclude':
-                    self.tags_to_exclude_text_edit.toPlainText()
+                    self.tags_to_exclude_text_edit.toPlainText(),
+                'cross_check_model_id':
+                    '' if self.cross_check_combo_box.currentIndex() == 0
+                    else self.cross_check_combo_box.currentText(),
+                'keep_list_path': self.keep_list_line_edit.text()
             },
             'joycaption_tag_grounding':
                 self.joycaption_tag_grounding_check_box.isChecked(),

@@ -3,19 +3,24 @@ Shared test fixtures.
 
 The Qt-backed models need a `QApplication`, but no display: everything runs on
 the `offscreen` platform plugin so the suite works in CI containers. Qt's test
-mode redirects `QStandardPaths` and `QSettings` into a scratch directory, so
-tests never read or write the developer's real TagGUI settings, dimension
-cache or downloaded tag lists.
+mode redirects `QStandardPaths` into a scratch directory, and
+`TAGGUI_SETTINGS_PATH` does the same for the settings (which test mode leaves
+in the registry on Windows), so tests never read or write the developer's real
+TagGUI settings, dimension cache or downloaded tag lists.
 """
 import os
+import tempfile
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ['TAGGUI_SETTINGS_PATH'] = os.path.join(
+    tempfile.mkdtemp(prefix='taggui-tests-'), 'settings.ini')
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QSettings, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QStandardPaths
 from PySide6.QtWidgets import QApplication
 
 from utils.image import Image
+from utils.settings import get_settings
 
 
 @pytest.fixture(scope='session', autouse=True)
@@ -30,7 +35,7 @@ def qt_application():
 @pytest.fixture(autouse=True)
 def clean_settings(qt_application):
     """Start every test from default settings."""
-    settings = QSettings('taggui', 'taggui')
+    settings = get_settings()
     settings.clear()
     settings.sync()
     yield settings
