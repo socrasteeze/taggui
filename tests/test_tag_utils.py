@@ -2,10 +2,12 @@
 Tests for the string helpers in `auto_captioning.tag_utils`: the comparison
 key, duplicate removal, the keep list and two-tagger agreement.
 """
+import numpy as np
 import pytest
 
-from auto_captioning.tag_utils import (dedupe_tags, read_keep_list,
-                                       select_tags, tag_key)
+from auto_captioning.tag_utils import (dedupe_tags, mcut_threshold,
+                                       read_keep_list, select_tags, tag_key,
+                                       tags_for_review)
 
 
 class TestTagKey:
@@ -79,3 +81,63 @@ class TestSelectTags:
 
     def test_nothing_left_yields_no_tags(self):
         assert select_tags(self.RESULT, ((), ())) == ((), ())
+
+    def test_flagged_tags_are_left_out(self):
+        assert select_tags(self.RESULT, flagged={'from side'}) == (
+            ('standing', 'smile', 'long hair'), (0.9, 0.7, 0.6))
+
+    def test_flagged_tags_do_not_use_up_the_limit(self):
+        assert select_tags(self.RESULT, max_tags=2, flagged={'standing'}) == (
+            ('from side', 'smile'), (0.8, 0.7))
+
+
+class TestMcutThreshold:
+    def test_the_threshold_is_the_middle_of_the_largest_gap(self):
+        probabilities = np.array([0.1, 0.9, 0.3, 0.85, 0.2], dtype=np.float32)
+        assert mcut_threshold(probabilities) == pytest.approx(0.575)
+
+    def test_two_values_split_down_the_middle(self):
+        assert mcut_threshold(np.array([0.2, 0.6])) == pytest.approx(0.4)
+
+    def test_equal_values_give_that_value(self):
+        assert mcut_threshold(np.array([0.5, 0.5, 0.5])) == 0.5
+
+
+class TestTagsForReview:
+    RESULT = (('standing', 'from side', 'smile'), (0.9, 0.8, 0.7))
+    OTHER = (('From_Side', 'smile', 'sitting'), (0.95, 0.6, 0.5))
+    NAMES = ('wd', 'pixai')
+
+    def test_nothing_to_review_without_a_second_tagger_or_flags(self):
+        assert tags_for_review(self.RESULT) == []
+
+    def test_tags_only_one_tagger_returned_are_listed_with_that_tagger(self):
+        assert tags_for_review(self.RESULT, self.OTHER,
+                               tagger_names=self.NAMES) == [
+            ('standing', 'wd', 0.9, 'disagreement'),
+            ('sitting', 'pixai', 0.5, 'disagreement')]
+
+    def test_the_keep_list_narrows_disagreements(self):
+        assert tags_for_review(self.RESULT, self.OTHER, keep={'sitting'},
+                               tagger_names=self.NAMES) == [
+            ('sitting', 'pixai', 0.5, 'disagreement')]
+
+    def test_flagged_tags_are_listed_once_whatever_the_keep_list_says(self):
+        """They are kept apart on purpose, so nothing hides them."""
+        assert tags_for_review(self.RESULT, self.OTHER, keep={'sitting'},
+                               flagged={'smile', 'standing'},
+                               tagger_names=self.NAMES) == [
+            ('standing', 'wd', 0.9, 'flagged'),
+            ('smile', 'wd', 0.7, 'flagged'),
+            ('sitting', 'pixai', 0.5, 'disagreement')]
+
+    def test_a_flagged_tag_only_the_second_tagger_returned(self):
+        assert tags_for_review(self.RESULT, self.OTHER, flagged={'sitting'},
+                               tagger_names=self.NAMES) == [
+            ('standing', 'wd', 0.9, 'disagreement'),
+            ('sitting', 'pixai', 0.5, 'flagged')]
+
+    def test_flagged_tags_from_a_single_tagger(self):
+        assert tags_for_review(self.RESULT, flagged={'smile'},
+                               tagger_names=self.NAMES) == [
+            ('smile', 'wd', 0.7, 'flagged')]

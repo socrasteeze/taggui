@@ -52,8 +52,9 @@ class PixaiTagger(AutoCaptioningModel):
         if are_multiple_images_selected:
             start = self.get_captioning_start_datetime_string(
                 captioning_start_datetime)
-            return f'Generating tags with pixai-tagger... (start time: {start})'
-        return 'Generating tags with pixai-tagger...'
+            return (f'Generating tags with {self.model_display_name}... '
+                    f'(start time: {start})')
+        return f'Generating tags with {self.model_display_name}...'
 
     def get_model_inputs(self, image_prompt: str, image: Image) -> np.ndarray:
         array = self.model.transform(self.load_image(image))

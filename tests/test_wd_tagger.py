@@ -33,7 +33,9 @@ def model(tmp_path, monkeypatch):
 
 
 def settings(**overrides) -> dict:
-    base = {'min_probability': 0.4, 'max_tags': 30, 'tags_to_exclude': ''}
+    # The character threshold matches the general one unless a test sets it.
+    base = {'min_probability': 0.4, 'character_min_probability': 0.4,
+            'use_mcut': False, 'max_tags': 30, 'tags_to_exclude': ''}
     base.update(overrides)
     return base
 
@@ -87,3 +89,43 @@ def test_selection_matches_a_plain_loop_on_random_scores(model):
         tags, probabilities = select(model, scores, tags_to_exclude='smile',
                                      max_tags=max_tags)
         assert list(zip(tags, probabilities)) == expected
+
+
+class TestCharacterThreshold:
+    def test_character_tags_have_their_own_threshold(self, model):
+        tags, _ = select(model, [0, 0, 0.5, 0.5, 0, 0, 0.8, 0],
+                         character_min_probability=0.85)
+        assert tags == ('1girl', 'long hair')
+
+    def test_general_tags_ignore_the_character_threshold(self, model):
+        tags, _ = select(model, [0, 0, 0.3, 0, 0, 0, 0.3, 0],
+                         min_probability=0.5, character_min_probability=0.2)
+        assert tags == ('hatsune miku',)
+
+    def test_a_score_equal_to_either_threshold_passes(self, model):
+        """In float32, 0.7 and 0.9 are below their float64 values."""
+        tags, _ = select(model, [0, 0, 0.7, 0, 0, 0, 0.9, 0],
+                         min_probability=0.7, character_min_probability=0.9)
+        assert tags == ('hatsune miku', '1girl')
+
+
+class TestMcut:
+    def test_the_general_threshold_is_set_by_the_largest_gap(self, model):
+        # General scores 0.9, 0.85, 0.3, 0.2, 0.1: the largest gap is
+        # 0.85 -> 0.3, so the threshold is 0.575 whatever min_probability is.
+        tags, _ = select(model, [0.99, 0.99, 0.9, 0.85, 0.3, 0.2, 0.95, 0.1],
+                         use_mcut=True, min_probability=0.05)
+        assert tags == ('hatsune miku', '1girl', 'long hair')
+
+    def test_character_tags_keep_their_own_threshold(self, model):
+        tags, _ = select(model, [0, 0, 0.9, 0.85, 0.3, 0.2, 0.5, 0.1],
+                         use_mcut=True, character_min_probability=0.85)
+        assert tags == ('1girl', 'long hair')
+
+    def test_rating_scores_do_not_move_the_threshold(self, model):
+        with_ratings = select(model, [0.99, 0.0, 0.6, 0.5, 0.2, 0.1, 0, 0.0],
+                              use_mcut=True)
+        without = select(model, [0.0, 0.99, 0.6, 0.5, 0.2, 0.1, 0, 0.0],
+                         use_mcut=True)
+        assert with_ratings == without
+        assert with_ratings[0] == ('1girl', 'long hair')

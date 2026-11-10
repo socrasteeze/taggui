@@ -142,6 +142,20 @@ class CaptionSettingsForm(QVBoxLayout):
             key='wd_tagger_min_probability', default=0.4, minimum=0.01,
             maximum=1)
         self.min_probability_spin_box.setSingleStep(0.01)
+        self.character_min_probability_spin_box = (
+            FocusedScrollSettingsDoubleSpinBox(
+                key='wd_tagger_character_min_probability', default=0.85,
+                minimum=0.01, maximum=1))
+        self.character_min_probability_spin_box.setSingleStep(0.01)
+        self.character_min_probability_spin_box.setToolTip(
+            'WD taggers: the minimum probability for character tags, which '
+            'need a higher bar than general tags.')
+        self.use_mcut_check_box = SettingsBigCheckBox(
+            key='wd_tagger_use_mcut', default=False)
+        self.use_mcut_check_box.setToolTip(
+            'WD taggers: pick the general tag threshold for each image at the '
+            'largest drop in probability, instead of using `Minimum '
+            'probability`.')
         self.max_tags_spin_box = FocusedScrollSettingsSpinBox(
             key='wd_tagger_max_tags', default=30, minimum=1, maximum=999)
         self.batch_size_spin_box = FocusedScrollSettingsSpinBox(
@@ -192,6 +206,26 @@ class CaptionSettingsForm(QVBoxLayout):
         browse_action.triggered.connect(self.choose_keep_list_file)
         tags_to_exclude_form.addRow('Tags to keep',
                                     self.keep_list_line_edit)
+        self.flagged_list_line_edit = SettingsLineEdit(
+            key='wd_tagger_flagged_list_path')
+        self.flagged_list_line_edit.setClearButtonEnabled(True)
+        self.flagged_list_line_edit.setPlaceholderText(
+            'Text file with one tag per line')
+        self.flagged_list_line_edit.setToolTip(
+            'Tags listed in this file are never added to captions. When a '
+            'review file is set, they are written to it instead.')
+        tags_to_exclude_form.addRow('Flagged tags',
+                                    self.flagged_list_line_edit)
+        self.review_file_line_edit = SettingsLineEdit(
+            key='wd_tagger_review_file_path')
+        self.review_file_line_edit.setClearButtonEnabled(True)
+        self.review_file_line_edit.setPlaceholderText('CSV file')
+        self.review_file_line_edit.setToolTip(
+            'When set, tags only one of the cross-checked taggers returned, '
+            'and flagged tags, are appended to this file as: image, tag, '
+            'tagger, probability, reason.')
+        tags_to_exclude_form.addRow('Review file',
+                                    self.review_file_line_edit)
         self.tags_to_exclude_text_edit = SettingsPlainTextEdit(
             key='wd_tagger_tags_to_exclude')
         tags_to_exclude_form.addRow('Tags to exclude',
@@ -201,6 +235,11 @@ class CaptionSettingsForm(QVBoxLayout):
                                        self.show_probabilities_check_box)
         wd_tagger_settings_form.addRow('Minimum probability',
                                        self.min_probability_spin_box)
+        wd_tagger_settings_form.addRow(
+            'Minimum character probability',
+            self.character_min_probability_spin_box)
+        wd_tagger_settings_form.addRow('Use MCut threshold',
+                                       self.use_mcut_check_box)
         wd_tagger_settings_form.addRow('Maximum tags', self.max_tags_spin_box)
         wd_tagger_settings_form.addRow('Batch size', self.batch_size_spin_box)
         wd_tagger_settings_form.addRow(
@@ -428,6 +467,9 @@ class CaptionSettingsForm(QVBoxLayout):
                 'show_probabilities':
                     self.show_probabilities_check_box.isChecked(),
                 'min_probability': self.min_probability_spin_box.value(),
+                'character_min_probability':
+                    self.character_min_probability_spin_box.value(),
+                'use_mcut': self.use_mcut_check_box.isChecked(),
                 'max_tags': self.max_tags_spin_box.value(),
                 'batch_size': self.batch_size_spin_box.value(),
                 'use_model_thresholds':
@@ -437,7 +479,9 @@ class CaptionSettingsForm(QVBoxLayout):
                 'cross_check_model_id':
                     '' if self.cross_check_combo_box.currentIndex() == 0
                     else self.cross_check_combo_box.currentText(),
-                'keep_list_path': self.keep_list_line_edit.text()
+                'keep_list_path': self.keep_list_line_edit.text(),
+                'flagged_list_path': self.flagged_list_line_edit.text(),
+                'review_file_path': self.review_file_line_edit.text()
             },
             'joycaption_tag_grounding':
                 self.joycaption_tag_grounding_check_box.isChecked(),

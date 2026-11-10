@@ -12,7 +12,7 @@ from onnxruntime import InferenceSession
 import auto_captioning.captioning_thread as captioning_thread
 from auto_captioning.auto_captioning_model import AutoCaptioningModel
 from auto_captioning.tag_utils import (KAOMOJIS, get_onnx_providers,
-                                       get_tags_to_exclude)
+                                       get_tags_to_exclude, mcut_threshold)
 from utils.image import Image
 
 class WdTaggerModel:
@@ -49,6 +49,8 @@ class WdTaggerModel:
                     self.character_tags_indices.append(index)
         self.is_not_rating_tag = np.ones(len(self.tags), dtype=bool)
         self.is_not_rating_tag[self.rating_tags_indices] = False
+        self.is_character_tag = np.zeros(len(self.tags), dtype=bool)
+        self.is_character_tag[self.character_tags_indices] = True
 
     def _tags_from_probabilities(
             self, probabilities: np.ndarray,
@@ -57,9 +59,18 @@ class WdTaggerModel:
         # surviving tags to handle in Python. The stable sort keeps tied tags
         # in vocabulary order.
         probabilities = probabilities[:len(self.tags)]
+        general_threshold = wd_tagger_settings['min_probability']
+        if wd_tagger_settings['use_mcut']:
+            general_threshold = mcut_threshold(
+                probabilities[self.general_tags_indices])
+        # float32 like the scores, so a score equal to its threshold passes.
+        thresholds = np.where(
+            self.is_character_tag[:len(probabilities)],
+            np.float32(wd_tagger_settings['character_min_probability']),
+            np.float32(general_threshold))
         indices = np.flatnonzero(
             self.is_not_rating_tag[:len(probabilities)]
-            & ~(probabilities < wd_tagger_settings['min_probability']))
+            & ~(probabilities < thresholds))
         indices = indices[np.argsort(-probabilities[indices], kind='stable')]
         tags_to_exclude = get_tags_to_exclude(
             wd_tagger_settings['tags_to_exclude'])

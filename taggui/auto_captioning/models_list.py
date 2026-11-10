@@ -31,6 +31,7 @@ RECOMMENDED_MODELS = [
     'MiaoshouAI/Florence-2-large-PromptGen-v2.0',
     'MiaoshouAI/Florence-2-base-PromptGen-v2.0',
     'deepghs/pixai-tagger-v0.9-onnx',
+    'Camais03/camie-tagger-v2',
     'SmilingWolf/wd-eva02-large-tagger-v3',
     'SmilingWolf/wd-vit-large-tagger-v3',
     'SmilingWolf/wd-swinv2-tagger-v3',
@@ -115,6 +116,8 @@ def get_model_class_location(model_id: str) -> tuple[str, str]:
         return 'auto_captioning.models.phi_3_vision', 'Phi3Vision'
     if 'pixai' in lowercase_model_id and 'tagger' in lowercase_model_id:
         return 'auto_captioning.models.pixai_tagger', 'PixaiTagger'
+    if 'camie' in lowercase_model_id and 'tagger' in lowercase_model_id:
+        return 'auto_captioning.models.camie_tagger', 'CamieTagger'
     if 'wd' in lowercase_model_id and 'tagger' in lowercase_model_id:
         return 'auto_captioning.models.wd_tagger', 'WdTagger'
     return 'auto_captioning.auto_captioning_model', 'AutoCaptioningModel'
@@ -126,7 +129,7 @@ def get_model_class(model_id: str) -> type['AutoCaptioningModel']:
 
 
 # Taggers that emit booru-style tags and share the tagger settings panel.
-TAGGER_CLASS_NAMES = frozenset({'WdTagger', 'PixaiTagger'})
+TAGGER_CLASS_NAMES = frozenset({'WdTagger', 'PixaiTagger', 'CamieTagger'})
 
 
 def is_tagger_model_id(model_id: str) -> bool:

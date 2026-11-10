@@ -182,9 +182,18 @@ generate captions that contain the word `cat` and either `orange`, `white`,
 or `black`.
 It is not guaranteed that all of your specifications will be met.
 
-The WD Tagger and pixai-tagger models share a separate settings panel:
+The WD Tagger, pixai-tagger and Camie Tagger models share a separate settings
+panel:
 
 `Tags to exclude`: Tags that should not be generated, separated by commas.
+
+`Minimum character probability` (this fork, WD taggers): The threshold for
+character tags; `Minimum probability` applies to the other tags. Defaults to
+0.85.
+
+`Use MCut threshold` (this fork, WD taggers): Sets the general tag threshold
+for each image at the largest drop in probability instead of using `Minimum
+probability`. Character tags keep their own threshold.
 
 `Batch size` (this fork): Images sent to the tagger per inference call.
 Larger batches are faster but use more memory; reduced automatically if the
@@ -203,6 +212,15 @@ thresholds, and `Maximum tags` is applied after the comparison.
 `Tags to keep` (this fork): A text file with one tag per line. When set, only
 tags listed in it are kept — for example a list of pose and framing tags.
 Case and underscores are ignored.
+
+`Flagged tags` (this fork): A text file in the same format. Tags listed in it
+are never added to captions; when a review file is set, they are written to
+it instead.
+
+`Review file` (this fork): A CSV file. When set, tags only one of the
+cross-checked taggers returned, and flagged tags, are appended to it, one row
+per tag: image file name, tag, tagger, probability and `disagreement` or
+`flagged`.
 
 Tagging an image again does not repeat tags it already has.
 

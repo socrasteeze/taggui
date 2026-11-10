@@ -93,21 +93,65 @@ def read_keep_list(path: str) -> set[str] | None:
     return {tag_key(line) for line in lines if line.strip()}
 
 
+def mcut_threshold(probabilities) -> float:
+    """
+    Maximum Cut thresholding over a numpy array: the midpoint of the largest
+    gap between consecutive probabilities sorted in descending order. Needs at
+    least two probabilities.
+    """
+    # Array methods only, so this module still does not import numpy.
+    sorted_probabilities = probabilities[probabilities.argsort()[::-1]]
+    gaps = sorted_probabilities[:-1] - sorted_probabilities[1:]
+    index = int(gaps.argmax())
+    return (sorted_probabilities[index] + sorted_probabilities[index + 1]) / 2
+
+
 def select_tags(result: tuple[tuple, tuple],
                 other: tuple[tuple, tuple] | None = None,
                 keep: set[str] | None = None,
-                max_tags: int | None = None) -> tuple[tuple, tuple]:
+                max_tags: int | None = None,
+                flagged: set[str] | None = None) -> tuple[tuple, tuple]:
     """
     Narrow one tagger's `(tags, probabilities)` to the tags a second tagger
-    (`other`) also returned and that are on the `keep` list, then cap the
-    count. Order and probabilities stay those of the first tagger.
+    (`other`) also returned, that are on the `keep` list and not on the
+    `flagged` list, then cap the count. Order and probabilities stay those of
+    the first tagger.
     """
     other_keys = (None if other is None
                   else {tag_key(tag) for tag in other[0]})
     pairs = [(tag, probability) for tag, probability in zip(*result)
              if (other_keys is None or tag_key(tag) in other_keys)
-             and (keep is None or tag_key(tag) in keep)][:max_tags]
+             and (keep is None or tag_key(tag) in keep)
+             and (flagged is None or tag_key(tag) not in flagged)][:max_tags]
     if not pairs:
         return (), ()
     tags, probabilities = zip(*pairs)
     return tags, probabilities
+
+
+def tags_for_review(result: tuple[tuple, tuple],
+                    other: tuple[tuple, tuple] | None = None,
+                    keep: set[str] | None = None,
+                    flagged: set[str] | None = None,
+                    tagger_names: tuple[str, str] = ('', '')) -> list[tuple]:
+    """
+    Tags `select_tags` leaves out of the caption that are worth a look, as
+    `(tag, tagger name, probability, reason)` rows: every tag on the `flagged`
+    list that either tagger returned (`flagged`, once per tag), and the tags
+    on the `keep` list that only one of the two taggers returned
+    (`disagreement`).
+    """
+    results = (result, ((), ()) if other is None else other)
+    keys = [{tag_key(tag) for tag in tags} for tags, _ in results]
+    rows = []
+    for index, ((tags, probabilities), name) in enumerate(
+            zip(results, tagger_names)):
+        for tag, probability in zip(tags, probabilities):
+            key = tag_key(tag)
+            if flagged and key in flagged:
+                if index == 0 or key not in keys[0]:
+                    rows.append((tag, name, probability, 'flagged'))
+            elif (other is not None and key not in keys[1 - index]
+                  and (keep is None or key in keep)):
+                rows.append((tag, name, probability, 'disagreement'))
+    return rows

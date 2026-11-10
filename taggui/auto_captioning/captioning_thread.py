@@ -1,3 +1,4 @@
+import csv
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +9,8 @@ from time import perf_counter
 from PIL import UnidentifiedImageError
 from PySide6.QtCore import QModelIndex, QThread, Qt, Signal
 
-from auto_captioning.tag_utils import read_keep_list, select_tags, tag_key
+from auto_captioning.tag_utils import (read_keep_list, select_tags, tag_key,
+                                       tags_for_review)
 from models.image_list_model import ImageListModel
 from utils.enums import CaptionPosition
 from utils.image import Image
@@ -124,6 +126,7 @@ class CaptioningThread(QThread):
         if not is_tagger or cross_check_model_id == model_id:
             cross_check_model_id = ''
         keep = None
+        flagged = None
         error_message = None
         if is_tagger:
             try:
@@ -133,6 +136,11 @@ class CaptioningThread(QThread):
             if keep is not None and not keep:
                 # An empty keep list would silently discard every tag.
                 error_message = 'The tags to keep file has no tags in it.'
+            try:
+                flagged = read_keep_list(
+                    tagger_settings.get('flagged_list_path', ''))
+            except (OSError, ValueError) as exception:
+                error_message = f'Could not read the flagged tags: {exception}'
         if cross_check_model_id and not is_tagger_model_id(
                 cross_check_model_id):
             error_message = (f'{cross_check_model_id} is not a tagger, so it '
@@ -171,11 +179,11 @@ class CaptioningThread(QThread):
         caption_position = self.caption_settings['caption_position']
 
         if is_tagger and (selected_image_count > 1 or cross_check_model
-                          or keep is not None):
+                          or keep is not None or flagged is not None):
             self._run_wd_batched(model, caption_position,
                                  are_multiple_images_selected,
                                  captioning_start_datetime,
-                                 cross_check_model, keep)
+                                 cross_check_model, keep, flagged)
             return
 
         # Prefetch the next image's inputs on a worker while the GPU generates.
@@ -240,8 +248,10 @@ class CaptioningThread(QThread):
             captioning_thread_=self,
             caption_settings={**self.caption_settings, 'model_id': model_id})
         directory_path = self.models_directory_path
-        if directory_path and (directory_path / model_id
-                               / 'selected_tags.csv').is_file():
+        # The same files `load_processor_and_model` looks for.
+        if directory_path and any(
+                (directory_path / model_id / file_name).is_file()
+                for file_name in ('selected_tags.csv', 'config.json')):
             cross_check_model.model_id = str(directory_path / model_id)
         print(f'Loading {cross_check_model.model_id} to cross-check tags...')
         # shortcut: loaded again on every run, cache it on the auto-captioner
@@ -252,7 +262,8 @@ class CaptioningThread(QThread):
     def _run_wd_batched(self, model, caption_position,
                         are_multiple_images_selected,
                         captioning_start_datetime, cross_check_model=None,
-                        keep: set[str] | None = None):
+                        keep: set[str] | None = None,
+                        flagged: set[str] | None = None):
         selected_image_count = len(self.selected_image_indices)
         processed = 0
         batch_size = get_wd_batch_size(model, self.caption_settings)
@@ -265,6 +276,9 @@ class CaptioningThread(QThread):
         # The tag limit is applied after cross-checking, so a tag one tagger
         # ranks low is still there to be compared.
         uncapped_settings = {**tagger_settings, 'max_tags': sys.maxsize}
+        review_file_path = tagger_settings.get('review_file_path', '').strip()
+        tagger_names = (self.caption_settings['model_id'],
+                        tagger_settings.get('cross_check_model_id', ''))
 
         def prepare(image: Image) -> list | None:
             # shortcut: each tagger decodes the image itself, share the
@@ -299,7 +313,8 @@ class CaptioningThread(QThread):
                     prepared.append((image_index, image, model_inputs))
                 if not prepared:
                     continue
-                if cross_check_model is None and keep is None:
+                if (cross_check_model is None and keep is None
+                        and flagged is None):
                     captions = model.generate_captions_batch(
                         [item[2][0] for item in prepared])
                 else:
@@ -315,9 +330,21 @@ class CaptioningThread(QThread):
                     captions = [
                         model._format_caption(*select_tags(
                             result, other_result, keep,
-                            tagger_settings['max_tags']))
+                            tagger_settings['max_tags'], flagged))
                         for result, other_result in zip(results,
                                                         other_results)]
+                    if review_file_path:
+                        with open(review_file_path, 'a', newline='',
+                                  encoding='utf-8') as review_file:
+                            csv.writer(review_file).writerows(
+                                (image.path.name, tag, tagger,
+                                 f'{probability:.3f}', reason)
+                                for (_, image, _), result, other_result
+                                in zip(prepared, results, other_results)
+                                for tag, tagger, probability, reason
+                                in tags_for_review(result, other_result,
+                                                   keep, flagged,
+                                                   tagger_names))
                 for (image_index, image, _), (
                         caption, console_output_caption) in zip(prepared,
                                                                 captions):
