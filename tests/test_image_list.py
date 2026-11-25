@@ -42,15 +42,28 @@ MIXED_DIMENSIONS = [(832, 1216), (1216, 832), (1024, 1024), (640, 1536),
                     (1536, 640), (1024, 1024), (832, 1216)]
 
 
+@pytest.mark.parametrize('narrow', [False, True], ids=['normal', 'minimum'])
 @pytest.mark.parametrize('shape', ['4:3', '1:1', '2:3'])
-@pytest.mark.parametrize('mode, columns', [('2 columns', 2),
-                                           ('3 columns', 3)])
+@pytest.mark.parametrize('columns', [2, 3, 4, 5, 6])
 def test_a_column_layout_puts_that_many_images_in_every_row(
-        image_list, make_image, mode, columns, shape):
-    image_list.set_view_mode(mode)
+        image_list, make_image, columns, shape, narrow):
+    image_list.view_mode_combo_box.setCurrentText(f'{columns} columns')
     image_list.cell_shape_combo_box.setCurrentText(shape)
     load(image_list, make_image, MIXED_DIMENSIONS)
-    tops = [cell.top() for cell in cells(image_list)]
+
+    viewport = image_list.list_view.viewport()
+    if narrow:
+        original_width = viewport.width()
+        image_list.resize(image_list.minimumSizeHint().width(), 600)
+        assert viewport.width() < original_width
+
+    image_cells = cells(image_list)
+    assert image_cells[0].left() == 0
+    # Allow one reserved pixel and the rounding of each cell's width.
+    last_right = image_cells[columns - 1].right()
+    assert viewport.width() - columns - 1 <= last_right < viewport.width()
+
+    tops = [cell.top() for cell in image_cells]
     for row, top in enumerate(tops):
         assert top == tops[row - row % columns]
         if row >= columns:

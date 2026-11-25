@@ -342,7 +342,7 @@ You can nest parentheses and operators to create arbitrarily complex filters.
 - Select all images: `Ctrl`+`A`
 - Invert selection: `Ctrl`+`I`
 - `Layout` (this fork): show the images as a list, a free-flowing grid, or in
-  2 or 3 equal columns that follow the width of the pane. In the column
+  2 to 6 columns that fit the width of the pane. In the column
   layouts the file name is shown on one line under each thumbnail, and the
   shape picker next to `Layout` sets the thumbnail shape: 4:3 and 2:3 crop
   every thumbnail to fill identical cells; 1:1 shows whole images in

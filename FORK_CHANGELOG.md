@@ -76,11 +76,11 @@ Merge map (every fork-only file and upstream touchpoint): [`FORK_NOTES.md`](FORK
 - Tagging an image again no longer repeats tags it already has
 - **Remove Duplicate Tags** treats case, underscore and spacing variants as
   duplicates, and merges aliases when a tag list is loaded
-- Images pane **Layout** picker: list, grid, 2 columns or 3 columns. Column
-  layouts show the file name on one line under each thumbnail. A shape
-  picker sets the thumbnail shape: 4:3 and 2:3 crop to fill identical cells,
-  1:1 shows whole images in Flickr-style justified rows, `Auto shape`
-  follows the folder's typical image
+- The Images pane **Layout** picker offers List, Grid, and 2 to 6 columns.
+  Column layouts show the file name on one line under each thumbnail.
+  The shape picker crops 4:3 and 2:3 thumbnails to fill identical cells.
+  The 1:1 option shows whole images in Flickr-style justified rows.
+  `Auto shape` follows the folder's typical image
 - The selection mode, layout and shape pickers share the row equally,
   without labels
 - Rounded, palette-based styling for inputs, buttons, lists and progress bars

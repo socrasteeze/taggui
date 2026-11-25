@@ -94,8 +94,8 @@ class FilterLineEdit(QLineEdit):
 
 
 # Image list layouts, and the fixed column count of those that have one.
-VIEW_MODES = ['List', 'Grid', '2 columns', '3 columns']
-COLUMN_COUNTS = {'2 columns': 2, '3 columns': 3}
+COLUMN_COUNTS = {f'{count} columns': count for count in range(2, 7)}
+VIEW_MODES = ['List', 'Grid', *COLUMN_COUNTS]
 # Gap between neighbouring thumbnails in a fixed-column layout.
 COLUMN_CELL_PADDING = 12
 # Thumbnail shapes of a fixed-column layout, as width / height. Every cell

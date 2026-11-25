@@ -15,7 +15,7 @@ DEFAULT_SETTINGS = {
     'autocomplete_mode': 'dataset_and_vocab',
     'models_directory_path': '',
     'caption_profile': 'SDXL (general)',
-    'image_list_view_mode': 'list',  # list | grid
+    'image_list_view_mode': 'list',  # list, grid, or a fixed column layout
     'trigger_token': '',
 }
 
