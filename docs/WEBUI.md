@@ -7,29 +7,36 @@ with the same basename as each image. The Qt launcher is still `run.bat`.
 ## Start on Windows
 
 1. Open PowerShell in the TagGUI checkout. With the TagGUI venv in place,
-   install the WebUI dependencies and copy the config example.
+   install the WebUI dependencies.
 
    ```powershell
    .\venv\Scripts\python.exe -m pip install -r requirements-webui.txt
-   Copy-Item .\webui_config.example.json .\webui_config.json
    ```
 
-2. Edit `webui_config.json` and set `allowed_roots` to the directories you
-   want to browse and edit. Use forward slashes in Windows JSON paths, as in
-   `"allowed_roots": ["D:/path/to/images"]`. Paths relative to the config
-   file also work. Keep the config outside the allowed roots.
-3. Run the launcher.
+2. Run the launcher. The config file is optional.
 
    ```powershell
    .\start_webui.bat
    ```
 
-4. Open [http://127.0.0.1:7870](http://127.0.0.1:7870) on the desktop.
+3. Open [http://127.0.0.1:7870](http://127.0.0.1:7870) on the desktop.
    Use the token printed at startup or set `auth_token` in the config.
 
 The config defaults are `0.0.0.0` and `7870`. Use `--host` and `--port`
 to override them or `--config` to load another config file. Press Ctrl+C
 in the launcher console to stop the server.
+
+### Optional config
+
+Copy `webui_config.example.json` to `webui_config.json` to set these options.
+
+| Setting | Default | Behavior |
+| --- | --- | --- |
+| `allowed_roots` | `[]` | An empty or omitted list exposes local fixed Windows drives. A non-empty list permits only those roots and their subfolders. Example `"allowed_roots": ["D:/path/to/images"]`. Configure explicit roots on other platforms. |
+| `hf_home` | `null` | Set the Hugging Face cache directory. With `null`, the launcher uses `HF_HOME` if set, then `D:\hf_cache` if it exists, then the Hugging Face default. |
+| `offline` | `false` | Set `HF_HUB_OFFLINE=1` when `true`. The default preserves any setting inherited from the environment. |
+
+Relative values for `allowed_roots` and `hf_home` use the config file's directory.
 
 ## Token and data access
 
@@ -40,7 +47,8 @@ Set `TAGGUI_WEBUI_TOKEN` to override the config token. A blank setting
 generates a new token on every server start. Use a persistent random token
 if you want existing sessions to survive restarts.
 
-The token grants read and write access to all configured roots. Directory
+The token grants read and write access within the allowed roots. Set
+`allowed_roots` to limit access to specific folders. Directory
 symlinks, junctions, and linked files below a root are excluded. The desktop
 and the WebUI work on the same sidecar files. Finish a pending edit in one
 app before you edit the same image in the other.
@@ -91,8 +99,16 @@ New-NetFirewallRule -DisplayName 'TagGUI WebUI over Tailscale' -Direction Inboun
 
 ## Browse and caption
 
-- Pick a root and open a folder. Enable **Subfolders** to include nested
-  images. The grid has two to six columns and loads thumbnails as needed.
+- Select **Browse Folders**. Start from a drive or paste an absolute path into
+  **Folder Path** and select **Go**. Use the breadcrumbs, **Back**, or **Up**
+  to navigate. Row counts cover images directly in each folder. A `+` marks a
+  partial count. Select **Open This Folder** to load the grid. Enable
+  **Subfolders** to include nested images.
+- Select **Pin** to save a shortcut. Tap a pinned or recent folder to
+  open it directly. The WebUI shares pins and the last 10 recent folders across
+  devices in `.webui-state.json` and restores the last opened folder on launch.
+  **Clear Recent** clears the shortcuts and keeps the last opened folder.
+- The grid has two to six columns and loads thumbnails as needed.
   Thumbnails stay in the local `.webui-cache/` directory on the desktop.
 - Filter by text or exact tag. Select a tag in **Tag Counts** to filter by it.
   Open an image to view its preview and edit its caption. Previews are
@@ -101,9 +117,9 @@ New-NetFirewallRule -DisplayName 'TagGUI WebUI over Tailscale' -Direction Inboun
 - Open **Caption Job**. Pick a model, caption position, and device. Choose
   **Run Selected** or **Run Entire Folder**. The latter includes images
   hidden by the filter. **Do not add to tags** shows captions in **Job Log**.
-- Captioning uses models already in TagGUI's configured models directory
-  or the local Hugging Face cache. If a model is unavailable locally, the
-  job reports a load error. Only one job runs at a time. **Cancel Job**
+- Captioning checks TagGUI's configured models directory and the Hugging Face
+  cache. With offline mode enabled, a model missing from local storage causes
+  a load error. Only one job runs at a time. **Cancel Job**
   takes effect when the current model call returns. Captions already saved
   remain on disk. **Job Log** lists image errors and the job continues.
 

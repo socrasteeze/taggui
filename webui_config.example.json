@@ -1,5 +1,7 @@
 {
   "allowed_roots": [],
+  "hf_home": null,
+  "offline": false,
   "host": "0.0.0.0",
   "port": 7870,
   "auth_token": ""

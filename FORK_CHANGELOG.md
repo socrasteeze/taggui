@@ -13,6 +13,9 @@ Merge map (every fork-only file and upstream touchpoint): [`FORK_NOTES.md`](FORK
 - **`start_webui.bat`** launches the optional mobile WebUI. Browse image
   folders, edit captions, and run caption jobs. See the [WebUI guide](docs/WEBUI.md)
   for private Tailscale HTTPS and home-screen installation.
+- **WebUI folder picker** opens server drives and pasted paths, shares pinned and
+  recent folders across devices, and restores the last folder on launch. The
+  WebUI starts with local fixed drives when no config file exists.
 
 - **`run.bat`** — creates/updates a venv, installs `requirements.txt`, pins
   `HF_HOME` to `%USERPROFILE%\.cache\huggingface`, launches the app.

@@ -164,5 +164,6 @@ test/
 
 # Local WebUI configuration, cache, and validation workspace
 /webui_config.json
+/.webui-state.json
 /.webui-cache/
 /.webui-work/

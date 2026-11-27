@@ -5,6 +5,7 @@ from io import BytesIO
 from pathlib import Path, PureWindowsPath
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from time import monotonic
 
 from PIL import Image as PilImage
 
@@ -22,9 +23,19 @@ class CaptionChanged(ValueError):
     pass
 
 
+class FolderTimeout(RuntimeError):
+    pass
+
+
 def is_link(info: os.stat_result) -> bool:
     return (stat.S_ISLNK(info.st_mode) or bool(
         getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ))
+
+
+def is_hidden(info: os.stat_result, name: str) -> bool:
+    return name.startswith('.') or bool(getattr(info, 'st_file_attributes', 0) & (
+        stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM
     ))
 
 
@@ -43,9 +54,12 @@ def atomic_write(path: Path, data: bytes, validate):
 
 
 class DatasetFiles:
-    def __init__(self, roots: list[Path], cache: Path):
-        self.roots = tuple(dict.fromkeys(root.resolve(strict=True) for root in roots))
-        if not all(root.is_dir() for root in self.roots):
+    def __init__(self, roots: list[Path], cache: Path, *, fixed_drives=False):
+        # Default drives come from Windows. Probe them only when a user opens one.
+        self.roots = (tuple(roots) if fixed_drives else
+                      tuple(dict.fromkeys(root.resolve(strict=True) for root in roots)))
+        self.fixed_drives = fixed_drives
+        if not fixed_drives and not all(root.is_dir() for root in self.roots):
             raise ValueError('Each allowed root must be a directory.')
         self.cache = cache.parent.resolve(strict=True) / cache.name
         self.cache.mkdir(exist_ok=True)
@@ -58,16 +72,40 @@ class DatasetFiles:
         self.models_directory = Path(models_path).resolve() if models_path else None
         self.caption_lock = Lock()
 
-    def resolve(self, root: int, relative: str, *, missing_leaf=False) -> Path:
-        if not 0 <= root < len(self.roots):
-            raise PathDenied('Select an allowed root.')
-        base = self.roots[root]
+    def locate(self, absolute: str) -> tuple[int, str]:
+        """Find an allowed root lexically before making any filesystem calls."""
+        raw = absolute.strip()
+        if len(raw) >= 2 and raw[0] in "\"'" and raw[-1] == raw[0]:
+            raw = raw[1:-1]
+        raw = raw.replace('\\', '/')
+        path = Path(raw)
+        if (not path.is_absolute() or raw.startswith(('//?/', '//./'))
+                or {'..', '.'}.intersection(raw.split('/'))):
+            raise PathDenied('Enter an absolute folder path without traversal.')
+        candidates = [index for index, root in enumerate(self.roots) if path.is_relative_to(root)]
+        if not candidates:
+            raise PathDenied('Path is outside the allowed roots.')
+        index = min(candidates, key=lambda index: len(self.roots[index].parts))
+        relative = path.relative_to(self.roots[index]).as_posix()
+        relative = '' if relative == '.' else relative
+        self.path_parts(relative)
+        return index, relative
+
+    @staticmethod
+    def path_parts(relative: str) -> list[str]:
         parts = relative.split('/') if relative else []
         for part in parts:
             if (not part or part in ('.', '..') or part.endswith((' ', '.'))
                     or any(ord(char) < 32 or char in '\\:*?"<>|' for char in part)
                     or PureWindowsPath(part).is_reserved()):
-                raise PathDenied('Invalid relative path.')
+                raise PathDenied('Invalid path.')
+        return parts
+
+    def resolve(self, root: int, relative: str, *, missing_leaf=False) -> Path:
+        if not 0 <= root < len(self.roots):
+            raise PathDenied('Select an allowed root.')
+        base = self.roots[root]
+        parts = self.path_parts(relative)
 
         if base.resolve(strict=True) != base or is_link(base.lstat()):
             raise PathDenied('The allowed root changed.')
@@ -99,7 +137,7 @@ class DatasetFiles:
             raise FileNotFoundError(relative)
         return path
 
-    def image_paths(self, root: int, relative: str, recursive: bool):
+    def image_paths(self, root: int, relative: str, recursive: bool, *, deadline=None):
         directory = self.directory(root, relative)
         base = self.roots[root]
         pending = [directory]
@@ -109,12 +147,14 @@ class DatasetFiles:
             current = self.directory(root, location)
             with os.scandir(current) as entries:
                 for entry in entries:
+                    if deadline is not None and monotonic() >= deadline:
+                        raise FolderTimeout
                     info = entry.stat(follow_symlinks=False)
                     if is_link(info):
                         continue
                     path = Path(entry.path)
                     if stat.S_ISDIR(info.st_mode) and recursive:
-                        if entry.name != 'original_images':
+                        if entry.name != 'original_images' and not is_hidden(info, entry.name):
                             pending.append(path)
                     elif stat.S_ISREG(info.st_mode) and path.suffix.lower() in self.suffixes:
                         yield path.relative_to(base).as_posix()

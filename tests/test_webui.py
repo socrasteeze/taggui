@@ -1,6 +1,8 @@
 import os
 import subprocess
+import sys
 from io import BytesIO
+from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 
@@ -9,9 +11,9 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from utils.enums import CaptionPosition
-from webui import jobs
+from webui import __main__ as launcher, folders, jobs
 from webui.app import create_app
-from webui.files import DatasetFiles
+from webui.files import DatasetFiles, FolderTimeout
 
 
 TOKEN = 'test-access-token'
@@ -98,6 +100,9 @@ def test_links_block_browsing_reads_writes_and_jobs(dataset, client, tmp_path):
     listing = client.get('/api/folder?root=0&recursive=true').json()
     assert listing == {'folders': [], 'images': [{'path': 'a.png', 'tags': []}], 'unreadable': 1}
     assert client.get('/api/folder?root=0&path=link').status_code == 403
+    assert client.get('/api/browse', params={'path': str(root / 'link')}).status_code == 403
+    assert client.post('/api/folder', json={'path': str(root / 'link')}).status_code == 403
+    assert client.put('/api/pins', json={'path': str(root / 'link')}).status_code == 403
     assert client.get('/api/image?root=0&path=link/secret.png').status_code == 403
     assert client.get('/api/caption?root=0&path=a.png').status_code == 403
     assert client.put('/api/caption?root=0&path=a.png', json={
@@ -105,6 +110,189 @@ def test_links_block_browsing_reads_writes_and_jobs(dataset, client, tmp_path):
     }).status_code == 403
     assert start_job(client, images=['link/secret.png']).status_code == 403
     assert (outside / 'secret.txt').read_text(encoding='utf-8') == 'outside'
+
+
+def test_picker_routes_require_auth(dataset):
+    root, files = dataset
+    with TestClient(create_app(files, TOKEN)) as client:
+        for method, url in (
+            ('GET', '/api/drives'), ('GET', '/api/browse'), ('GET', '/api/folder-history'),
+            ('POST', '/api/folder'), ('PUT', '/api/pins'), ('DELETE', '/api/pins'),
+            ('DELETE', '/api/recent'),
+        ):
+            denied = client.request(method, url, params={'path': str(root)})
+            assert denied.status_code == 401, (method, url)
+            assert denied.headers['Cache-Control'] == 'no-store'
+
+
+def test_picker_browses_and_opens_absolute_paths(dataset, client, tmp_path):
+    root, _ = dataset
+    for name in ('Zoo', 'alpha/nested', '.hidden', 'empty'):
+        (root / name).mkdir(parents=True)
+    if os.name == 'nt':
+        import ctypes
+
+        for flag, name in ((2, 'WinHidden'), (4, 'WinSystem')):
+            (root / name).mkdir()
+            assert ctypes.windll.kernel32.SetFileAttributesW(str(root / name), flag)
+    make_image(root / 'alpha' / 'direct.PNG')
+    make_image(root / 'alpha' / 'nested' / 'inside.png')
+    (root / 'alpha' / 'notes.txt').touch()
+    assert client.get('/api/drives').json() == [
+        {'name': root.name, 'path': str(root), 'type': 'folder'},
+    ]
+    listing = client.get('/api/browse', params={'path': str(root)}).json()
+    assert listing['parent'] is None
+    assert listing['breadcrumbs'] == [{'name': root.name, 'path': str(root)}]
+    assert [row['name'] for row in listing['folders']] == ['alpha', 'empty', 'Zoo']
+    alpha, empty, _ = listing['folders']
+    assert alpha == {'name': 'alpha', 'path': str(root / 'alpha'), 'image_count': 1,
+                     'image_count_partial': False, 'has_subfolders': True}
+    assert empty['image_count'] == 0 and empty['has_subfolders'] is False
+    nested = root / 'alpha' / 'nested'
+    pasted = f'  "{nested.as_posix()}"  '
+    listing = client.get('/api/browse', params={'path': pasted}).json()
+    assert listing['path'] == str(nested)
+    assert listing['parent'] == str(nested.parent)
+    assert [crumb['name'] for crumb in listing['breadcrumbs']] == ['images', 'alpha', 'nested']
+    response = client.post('/api/folder', json={'path': f"'{nested.parent}'", 'recursive': True})
+    assert response.status_code == 200
+    assert response.json() == {
+        'root': 0, 'path': str(nested.parent), 'relative': 'alpha', 'unreadable': 0,
+        'images': [{'path': 'alpha/direct.PNG', 'tags': []},
+                   {'path': 'alpha/nested/inside.png', 'tags': []}],
+    }
+    for denied in (tmp_path, root / '..' / root.name, tmp_path / 'images-other'):
+        assert client.get('/api/browse', params={'path': str(denied)}).status_code == 403
+        assert client.get('/api/folder', params={'path': str(denied)}).status_code == 403
+        assert client.post('/api/folder', json={'path': str(denied)}).status_code == 403
+        assert client.put('/api/pins', json={'path': str(denied)}).status_code == 403
+
+
+def test_picker_count_and_io_bounds(dataset, client, monkeypatch):
+    root, _ = dataset
+    child = root / 'child'
+    child.mkdir()
+    for name in ('a.png', 'b.png'):
+        (child / name).touch()
+    monkeypatch.setattr(folders, '_max_count_entries', 1)
+    row, = client.get('/api/browse', params={'path': str(root)}).json()['folders']
+    assert row['image_count'] == 1
+    assert row['image_count_partial'] is True
+    assert row['has_subfolders'] is None
+    release = Event()
+    try:
+        with pytest.raises(FolderTimeout):
+            folders.folder_io(lambda _: release.wait(4), timeout=0.02)
+    finally:
+        release.set()
+
+
+def test_windows_type_probe_skips_network_optical_and_stuck_drives():
+    class Kernel:
+        def GetLogicalDrives(self):
+            return sum(1 << (ord(letter) - ord('A')) for letter in 'CDEFZ')
+
+        def GetDriveTypeW(self, path):
+            kind = {'C': 3, 'D': 5, 'E': 3, 'F': 4, 'Z': 1}[path.value[0]]
+            if path.value[0] == 'Z':
+                release.wait(4)
+            return kind
+
+    release = Event()
+    try:
+        assert folders.windows_fixed_drives(Kernel(), timeout=0.25) == ['C:\\', 'E:\\']
+        assert not release.is_set()
+    finally:
+        release.set()
+
+
+def test_shared_history_survives_restart_and_clear(dataset, tmp_path):
+    root, files = dataset
+    state_path = tmp_path / '.webui-state.json'
+    directories = [root / f'folder-{i}' for i in range(11)]
+    with TestClient(create_app(files, TOKEN, state_path=state_path), headers=AUTH) as first:
+        assert first.get('/api/folder-history').json() == {
+            'pinned': [], 'recent': [], 'last_opened': None,
+        }
+        assert not state_path.exists()
+        for directory in directories:
+            directory.mkdir()
+            assert first.post('/api/folder', json={'path': str(directory)}).status_code == 200
+        for _ in range(2):
+            assert first.put('/api/pins', json={'path': str(directories[0])}).status_code == 200
+        last = {'path': str(directories[4]), 'recursive': True}
+        assert first.post('/api/folder', json=last).status_code == 200
+        assert first.post('/api/folder', json={'path': str(root / 'missing')}).status_code == 404
+
+    with TestClient(create_app(files, TOKEN, state_path=state_path), headers=AUTH) as second:
+        history = second.get('/api/folder-history').json()
+        assert history['pinned'] == [str(directories[0])]
+        assert history['last_opened'] == last
+        assert history['recent'] == [str(directories[4])] + [
+            str(path) for path in reversed(directories[1:]) if path != directories[4]
+        ]
+        assert second.delete('/api/recent').json()['recent'] == []
+        assert second.get('/api/folder', params=last).status_code == 200
+        assert second.get('/api/folder-history').json()['recent'] == []
+        directories[0].rmdir()
+        assert second.delete('/api/pins', params={'path': str(directories[0])}).json()['pinned'] == []
+
+    restricted = DatasetFiles([directories[-1]], files.cache)
+    with TestClient(create_app(restricted, TOKEN, state_path=state_path), headers=AUTH) as third:
+        assert third.get('/api/folder-history').json() == {
+            'pinned': [], 'recent': [], 'last_opened': None,
+        }
+
+
+@pytest.mark.parametrize('contents', [None, '{}', '{"allowed_roots": []}'])
+def test_launcher_defaults_without_configured_roots(tmp_path, monkeypatch, contents):
+    config_path = tmp_path / 'webui_config.json'
+    if contents is not None:
+        config_path.write_text(contents, encoding='utf-8')
+    root = tmp_path / 'fixed-drive'
+    root.mkdir()
+    monkeypatch.setattr(launcher, 'REPO', tmp_path)
+    monkeypatch.setattr(launcher, 'DEFAULT_HF_HOME', tmp_path / 'absent')
+    monkeypatch.setattr(folders, 'fixed_drive_paths', lambda: [root])
+    monkeypatch.setattr(sys, 'argv', ['taggui-webui'])
+    monkeypatch.setenv('TAGGUI_WEBUI_TOKEN', TOKEN)
+    monkeypatch.delenv('HF_HOME', raising=False)
+    monkeypatch.delenv('HF_HUB_OFFLINE', raising=False)
+    launched = []
+
+    def run(app, **kwargs):
+        with TestClient(app, headers=AUTH) as client:
+            assert client.get('/api/drives').json() == [
+                {'name': root.name, 'path': str(root), 'type': 'fixed'},
+            ]
+        assert 'HF_HOME' not in os.environ and 'HF_HUB_OFFLINE' not in os.environ
+        launched.append((kwargs['host'], kwargs['port']))
+
+    monkeypatch.setattr(launcher.uvicorn, 'run', run)
+    launcher.main()
+    assert launched == [('0.0.0.0', 7870)]
+
+
+def test_config_hf_home_and_offline(tmp_path, monkeypatch):
+    fallback = tmp_path / 'hf_cache'
+    fallback.mkdir()
+    monkeypatch.setattr(launcher, 'DEFAULT_HF_HOME', fallback)
+    monkeypatch.delenv('HF_HOME', raising=False)
+    monkeypatch.delenv('HF_HUB_OFFLINE', raising=False)
+    configure = launcher.configure_hugging_face
+    configure(launcher.Config(), tmp_path)
+    assert Path(os.environ['HF_HOME']) == fallback
+    assert 'HF_HUB_OFFLINE' not in os.environ
+    monkeypatch.setenv('HF_HOME', str(tmp_path / 'from-env'))
+    monkeypatch.setenv('HF_HUB_OFFLINE', '1')
+    configure(launcher.Config(), tmp_path)
+    assert Path(os.environ['HF_HOME']) == tmp_path / 'from-env'
+    assert os.environ['HF_HUB_OFFLINE'] == '1'
+    monkeypatch.delenv('HF_HUB_OFFLINE')
+    configure(launcher.Config(hf_home=Path('configured'), offline=True), tmp_path)
+    assert Path(os.environ['HF_HOME']) == tmp_path / 'configured'
+    assert os.environ['HF_HUB_OFFLINE'] == '1'
 
 
 def test_folder_configured_formats_and_caption_roundtrip(dataset, client, clean_settings):

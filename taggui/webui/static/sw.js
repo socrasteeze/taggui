@@ -1,4 +1,4 @@
-const cacheName = 'taggui-shell-v1';
+const cacheName = 'taggui-shell-v2';
 const shell = [
   '/', '/assets/app.css', '/assets/app.js', '/manifest.webmanifest',
   '/assets/icon-192.png', '/assets/icon-512.png', '/assets/apple-touch-icon.png',

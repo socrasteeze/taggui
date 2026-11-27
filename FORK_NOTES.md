@@ -17,7 +17,8 @@ actually landed and where.
 - `FORK_CHANGELOG.md` — user-facing summary of landed fork enhancements.
 - `taggui/webui/`, `start_webui.bat`, `requirements-webui.txt`,
   `webui_config.example.json`, and `docs/WEBUI.md` — optional FastAPI
-  server, static PWA, and Windows/Tailscale setup. `tests/test_webui.py`
+  server, static PWA, drive picker with shared folder history, and
+  Windows/Tailscale setup. `tests/test_webui.py`
   exercises the API with synthetic images and model doubles.
 - `run.bat` — Windows bootstrap: creates/updates a venv, installs
   `requirements.txt`, pins `HF_HOME` to the local SSD cache, launches the app
@@ -138,7 +139,7 @@ actually landed and where.
 - `taggui/utils/image.py` — `token_count` / `caption` caches and
   `invalidate_caches()`; the thumbnail moved to `ThumbnailCache`. Shared
   tag splitting and EXIF image loading.
-- `.gitignore` — local WebUI config and cache.
+- `.gitignore` — local WebUI config, cache, and folder history.
 - `taggui/utils/tag_vocab.py` — `get_names_in_categories()` for the
   Illustrious reorder; one-character prefix suggestions.
 - `requirements.txt` — `transformers==4.57.6`.

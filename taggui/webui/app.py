@@ -1,6 +1,7 @@
 from hashlib import sha256
 from pathlib import Path
 from secrets import compare_digest
+from time import monotonic
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -12,7 +13,8 @@ from auto_captioning.models_list import LEGACY_MODELS, is_tagger_model_id
 from utils.enums import CaptionDevice, CaptionPosition
 from utils.image import split_tags
 
-from .files import CaptionChanged, DatasetFiles, PathDenied
+from .files import CaptionChanged, DatasetFiles, FolderTimeout, PathDenied
+from .folders import FolderChoice, FolderHistory, browse_directory, folder_io
 from .jobs import CaptionJobs, JobBusy, JobRequest, MODEL_IDS
 
 
@@ -29,12 +31,17 @@ class CaptionEdit(BaseModel):
     revision: str = Field(pattern='^[a-f0-9]{64}$')
 
 
-def create_app(files: DatasetFiles, token: str) -> FastAPI:
+class FolderPath(BaseModel):
+    path: str
+
+
+def create_app(files: DatasetFiles, token: str, *, state_path: Path | None = None) -> FastAPI:
     if not token or any(not 33 <= ord(char) <= 126 for char in token):
         raise ValueError('Use a non-empty access token with printable ASCII and no spaces.')
     secret = token.encode()
     session = sha256(b'TagGUI WebUI session\0' + secret).hexdigest()
     jobs = CaptionJobs(files)
+    history = FolderHistory(files, state_path or files.cache.parent / '.webui-state.json')
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware('http')
@@ -82,6 +89,10 @@ def create_app(files: DatasetFiles, token: str) -> FastAPI:
     async def path_error(_request, error):
         return JSONResponse({'detail': str(error)}, status_code=403)
 
+    @app.exception_handler(FolderTimeout)
+    async def folder_timeout(_request, _error):
+        return JSONResponse({'detail': 'The folder did not answer in time.'}, status_code=504)
+
     @app.exception_handler(CaptionChanged)
     @app.exception_handler(JobBusy)
     async def conflict_error(_request, error):
@@ -127,19 +138,75 @@ def create_app(files: DatasetFiles, token: str) -> FastAPI:
             'devices': [device.value for device in CaptionDevice],
         }
 
-    @api.get('/folder')
-    def folder(root: int, path: str = '', recursive: bool = False):
-        directories = files.folders(root, path)
+    @api.get('/drives')
+    def drives():
+        return [{'name': root.name or root.anchor, 'path': str(root),
+                 'type': 'fixed' if files.fixed_drives else 'folder'} for root in files.roots]
+
+    @api.get('/browse')
+    def browse(path: str):
+        return folder_io(lambda deadline: browse_directory(files, path, deadline))
+
+    @api.get('/folder-history')
+    def folder_history():
+        return history.read()
+
+    @api.put('/pins')
+    def pin(body: FolderPath):
+        root, relative = files.locate(body.path)
+        path = folder_io(lambda _deadline: files.directory(root, relative))
+        return history.pin(str(path), True)
+
+    @api.delete('/pins')
+    def unpin(path: str):
+        root, relative = files.locate(path)
+        return history.pin(str(files.roots[root] / relative), False)
+
+    @api.delete('/recent')
+    def clear_recent():
+        return history.clear_recent()
+
+    def read_folder(root: int, path: str, recursive: bool, deadline: float):
         images = []
         unreadable = 0
-        for relative in sorted(files.image_paths(root, path, recursive), key=str.casefold):
+        paths = files.image_paths(root, path, recursive, deadline=deadline)
+        for relative in sorted(paths, key=str.casefold):
+            if monotonic() >= deadline:
+                raise FolderTimeout
             try:
                 tags = split_tags(files.read_caption(root, relative)['text'], files.separator)
             except (OSError, PathDenied):
                 tags = []
                 unreadable += 1
             images.append({'path': relative, 'tags': tags})
-        return {'folders': directories, 'images': images, 'unreadable': unreadable}
+        return {'images': images, 'unreadable': unreadable}
+
+    def absolute_folder(body: FolderChoice):
+        root, relative = files.locate(body.path)
+
+        def load(deadline):
+            path = files.directory(root, relative)
+            listing = read_folder(root, relative, body.recursive, deadline)
+            return {'path': str(path), 'root': root, 'relative': relative, **listing}
+
+        return folder_io(load, timeout=20)
+
+    @api.post('/folder')
+    def open_folder(body: FolderChoice):
+        listing = absolute_folder(body)
+        history.opened(listing['path'], body.recursive)
+        return listing
+
+    @api.get('/folder')
+    def folder(root: int | None = None, path: str = '', recursive: bool = False):
+        if root is None:
+            return absolute_folder(FolderChoice(path=path, recursive=recursive))
+
+        def load(deadline):
+            directories = files.folders(root, path)
+            return {'folders': directories, **read_folder(root, path, recursive, deadline)}
+
+        return folder_io(load, timeout=20)
 
     @api.get('/image')
     def image(root: int, path: str, thumbnail: bool = False):

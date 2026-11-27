@@ -34,15 +34,6 @@
     <main id="app" hidden>
       <div id="library" class="library">
         <aside class="sidebar">
-          <details class="side-section" open>
-            <summary>Folders</summary>
-            <label>Root <select id="root"></select></label>
-            <div class="folder-controls">
-              <button type="button" id="up">Up</button>
-              <label class="check"><input type="checkbox" id="recursive"> Subfolders</label>
-            </div>
-            <ul id="folders" class="folder-list"></ul>
-          </details>
           <details class="side-section">
             <summary>Tag Counts <span id="tag-count"></span></summary>
             <ul id="tags" class="tag-list"></ul>
@@ -56,7 +47,10 @@
               <p class="location" id="location"></p>
               <h1 id="folder-title">Images</h1>
             </div>
-            <button type="button" id="show-job">Caption Job</button>
+            <div class="actions">
+              <button type="button" id="show-folders">Browse Folders</button>
+              <button type="button" id="show-job">Caption Job</button>
+            </div>
           </div>
           <div class="toolbar">
             <label class="filter">Tag Filter <input id="search" type="search" enterkeyhint="search"></label>
@@ -158,6 +152,46 @@
       </section>
     </main>
   </div>
+  <dialog id="folder-picker" class="folder-picker" aria-labelledby="picker-title">
+    <div class="picker-layout">
+      <header class="picker-header">
+        <div class="picker-heading">
+          <h2 id="picker-title">Browse Folders</h2>
+          <button type="button" id="close-picker" autofocus>Close</button>
+        </div>
+        <form id="picker-path-form" class="picker-path">
+          <input id="picker-path" aria-label="Folder Path" placeholder="Folder path on server"
+            type="text" enterkeyhint="go" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+          <button type="button" id="picker-paste">Paste</button>
+          <button type="submit">Go</button>
+        </form>
+      </header>
+      <div class="picker-content" id="picker-content">
+        <section id="pinned-section" class="picker-shortcuts" hidden>
+          <h3>Pinned</h3>
+          <ul id="pinned-folders" aria-label="Pinned Folders"></ul>
+        </section>
+        <section id="recent-section" class="picker-shortcuts" hidden>
+          <div class="picker-heading"><h3>Recent</h3><button type="button" id="clear-recent">Clear Recent</button></div>
+          <ul id="recent-folders" aria-label="Recent Folders"></ul>
+        </section>
+        <nav class="picker-navigation" aria-label="Folder Navigation">
+          <button type="button" id="picker-back" disabled>Back</button>
+          <button type="button" id="picker-up" disabled>Up</button>
+          <button type="button" id="picker-drives">Drives</button>
+          <button type="button" id="picker-pin" aria-label="Pin Folder" hidden>Pin</button>
+        </nav>
+        <nav id="picker-crumbs" class="picker-crumbs" aria-label="Folder Location" hidden></nav>
+        <p id="picker-status" role="status" aria-live="polite"></p>
+        <ul id="picker-roots" class="picker-roots" aria-label="Available Drives"></ul>
+        <ul id="picker-folders" class="picker-folders" aria-label="Subfolders" hidden></ul>
+      </div>
+      <footer class="picker-footer">
+        <label class="check"><input type="checkbox" id="recursive"> Subfolders</label>
+        <button type="button" id="open-folder" class="primary" disabled>Open This Folder</button>
+      </footer>
+    </div>
+  </dialog>
   <noscript><p>Enable JavaScript to use TagGUI.</p></noscript>
 </body>
 </html>
