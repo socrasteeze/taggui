@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#172821">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>TagGUI</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/assets/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand"><img src="/assets/icon-192.png" alt="" width="34" height="34">TagGUI</div>
+    <button id="sign-out" type="button" hidden>Sign Out</button>
+  </header>
+  <div class="page">
+    <section class="sign-in" id="login" hidden>
+      <h1>Sign In</h1>
+      <form id="login-form" method="post">
+        <label>Access Token
+          <input name="token" type="password" required autocomplete="current-password" enterkeyhint="go">
+        </label>
+        <button class="primary">Sign In</button>
+      </form>
+      <p id="login-status" role="status"></p>
+      <p class="muted">On iPhone, open in Safari. Use Share, then Add to Home Screen.</p>
+    </section>
+
+    <main id="app" hidden>
+      <div id="library" class="library">
+        <aside class="sidebar">
+          <details class="side-section" open>
+            <summary>Folders</summary>
+            <label>Root <select id="root"></select></label>
+            <div class="folder-controls">
+              <button type="button" id="up">Up</button>
+              <label class="check"><input type="checkbox" id="recursive"> Subfolders</label>
+            </div>
+            <ul id="folders" class="folder-list"></ul>
+          </details>
+          <details class="side-section">
+            <summary>Tag Counts <span id="tag-count"></span></summary>
+            <ul id="tags" class="tag-list"></ul>
+            <button type="button" id="more-tags" hidden>More Tags</button>
+          </details>
+        </aside>
+
+        <section class="workspace">
+          <div class="workspace-heading">
+            <div>
+              <p class="location" id="location"></p>
+              <h1 id="folder-title">Images</h1>
+            </div>
+            <button type="button" id="show-job">Caption Job</button>
+          </div>
+          <div class="toolbar">
+            <label class="filter">Tag Filter <input id="search" type="search" enterkeyhint="search"></label>
+            <label>Match
+              <select id="match"><option value="substring">Substring</option><option value="exact">Exact Tag</option></select>
+            </label>
+            <label>Columns
+              <select id="columns"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option></select>
+            </label>
+          </div>
+          <div class="grid-bar">
+            <p id="folder-status" role="status"></p>
+            <button id="clear-selection" type="button" disabled>Clear Selection</button>
+          </div>
+          <div id="grid" class="grid" data-columns="4"></div>
+          <nav class="pager" id="pager" aria-label="Image Pages" hidden>
+            <button type="button" id="prev-page">Previous</button>
+            <span id="page-number"></span>
+            <button type="button" id="next-page">Next</button>
+          </nav>
+
+          <details id="job-panel" class="job-panel">
+            <summary>Caption Job <span id="job-indicator"></span></summary>
+            <form id="job-form">
+              <div class="form-grid">
+                <label class="wide">Model <select name="model_id" required></select></label>
+                <label class="wide">Prompt <textarea name="prompt" rows="2"></textarea></label>
+                <label class="wide">Start Caption With <input name="caption_start" type="text"></label>
+                <label>Caption Position <select name="caption_position"></select></label>
+                <label>Device <select name="device"></select></label>
+                <label>GPU Index <input name="gpu_index" type="number" min="0" max="9" value="0" required></label>
+                <label class="check"><input name="load_in_4_bit" type="checkbox" checked> Load In 4-Bit</label>
+              </div>
+              <details class="advanced">
+                <summary>Generation Settings</summary>
+                <div class="form-grid" id="generation">
+                  <label>Maximum Tokens <input name="max_new_tokens" type="number" min="1" max="999" value="100" required></label>
+                  <label>Minimum Tokens <input name="min_new_tokens" type="number" min="0" max="999" value="1" required></label>
+                  <label>Beams <input name="num_beams" type="number" min="1" max="99" value="1" required></label>
+                  <label>Length Penalty <input name="length_penalty" type="number" step="0.1" min="-5" max="5" value="1" required></label>
+                  <label>Temperature <input name="temperature" type="number" step="0.01" min="0.01" max="2" value="1" required></label>
+                  <label>Top K <input name="top_k" type="number" min="0" max="200" value="50" required></label>
+                  <label>Top P <input name="top_p" type="number" step="0.01" min="0.01" max="1" value="1" required></label>
+                  <label>Repetition Penalty <input name="repetition_penalty" type="number" step="0.01" min="1" max="2" value="1" required></label>
+                  <label>No-Repeat N-Gram <input name="no_repeat_ngram_size" type="number" min="0" max="5" value="3" required></label>
+                  <label class="check"><input name="do_sample" type="checkbox"> Use Sampling</label>
+                </div>
+                <div class="form-grid">
+                  <label>Discourage Words <input name="bad_words" type="text"></label>
+                  <label>Include Words <input name="forced_words" type="text"></label>
+                  <label class="check"><input name="remove_tag_separators" type="checkbox" checked> Remove Separators</label>
+                  <label class="check"><input name="joycaption_tag_grounding" type="checkbox"> JoyCaption Tag Grounding</label>
+                </div>
+              </details>
+              <details id="tagger-panel" class="advanced" hidden>
+                <summary>Tagger Settings</summary>
+                <div class="form-grid" id="tagger-settings">
+                  <label>Minimum Probability <input name="min_probability" type="number" step="0.01" min="0.01" max="1" value="0.4" required></label>
+                  <label>Character Threshold <input name="character_min_probability" type="number" step="0.01" min="0.01" max="1" value="0.85" required></label>
+                  <label>Maximum Tags <input name="max_tags" type="number" min="1" max="999" value="30" required></label>
+                  <label class="wide">Exclude Tags <input name="tags_to_exclude" type="text"></label>
+                  <label class="check"><input name="use_model_thresholds" type="checkbox" checked> Model Thresholds</label>
+                  <label class="check"><input name="use_mcut" type="checkbox"> MCut Threshold</label>
+                  <label class="check"><input name="show_probabilities" type="checkbox" checked> Show Probabilities</label>
+                </div>
+              </details>
+              <div class="actions">
+                <button class="primary" id="run-selected" value="selected" disabled>Run Selected</button>
+                <button id="run-all" value="all" disabled>Run Entire Folder</button>
+                <button type="button" id="cancel-job" disabled>Cancel Job</button>
+              </div>
+            </form>
+            <p id="job-status" role="status"></p>
+            <progress id="job-progress" aria-label="Caption Progress" value="0" hidden></progress>
+            <label id="job-log-label" hidden>Job Log <textarea id="job-log" rows="7" readonly></textarea></label>
+          </details>
+        </section>
+      </div>
+
+      <section id="viewer" class="viewer" hidden>
+        <nav class="viewer-nav" aria-label="Image Navigation">
+          <button type="button" id="back">Back To Grid</button>
+          <button type="button" id="previous-image">Previous</button>
+          <button type="button" id="next-image">Next</button>
+        </nav>
+        <h1 id="image-title"></h1>
+        <div class="viewer-layout">
+          <div class="preview"><img id="preview" alt="" decoding="async"></div>
+          <form id="caption-form">
+            <label>Caption <textarea id="caption" rows="9" disabled></textarea></label>
+            <p class="muted" id="separator"></p>
+            <div class="actions">
+              <button class="primary" id="save" disabled>Save Caption</button>
+              <button id="reload-caption" type="button">Reload</button>
+            </div>
+            <p id="caption-status" role="status"></p>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+  <noscript><p>Enable JavaScript to use TagGUI.</p></noscript>
+</body>
+</html>

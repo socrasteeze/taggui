@@ -8,6 +8,8 @@ needs it.
 import re
 from pathlib import Path
 
+from utils.enums import CaptionPosition
+
 # Tags that are punctuation faces rather than words, so their underscores are
 # meaningful and must not be turned into spaces.
 KAOMOJIS = ['0_0', '(o)_(o)', '+_+', '+_-', '._.', '<o>_<o>', '<|>_<|>', '=_=',
@@ -80,6 +82,26 @@ def dedupe_tags(tags: list[str], resolve=None) -> list[str]:
             seen.add(key)
             unique_tags.append(tag)
     return unique_tags
+
+
+def merge_caption(tags: list[str], caption: str,
+                  position: CaptionPosition, separator: str) -> list[str]:
+    if position == CaptionPosition.DO_NOT_ADD or not caption:
+        return tags
+    new_tags = caption.split(separator)
+    if position in (CaptionPosition.BEFORE_FIRST_TAG,
+                    CaptionPosition.AFTER_LAST_TAG):
+        existing_keys = {tag_key(tag) for tag in tags}
+        new_tags = [tag for tag in new_tags if tag_key(tag) not in existing_keys]
+    if position == CaptionPosition.BEFORE_FIRST_TAG:
+        return new_tags + tags
+    if position == CaptionPosition.AFTER_LAST_TAG:
+        return tags + new_tags
+    if position == CaptionPosition.OVERWRITE_FIRST_TAG:
+        return new_tags + tags[1:]
+    if position == CaptionPosition.OVERWRITE_ALL_TAGS:
+        return new_tags
+    return tags.copy()
 
 
 def read_keep_list(path: str) -> set[str] | None:

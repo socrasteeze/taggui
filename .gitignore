@@ -161,3 +161,8 @@ cython_debug/
 
 .vscode/
 test/
+
+# Local WebUI configuration, cache, and validation workspace
+/webui_config.json
+/.webui-cache/
+/.webui-work/

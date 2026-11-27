@@ -1,6 +1,21 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from PIL import Image as PilImage
+from PIL.ImageOps import exif_transpose
+
+
+def load_oriented_image(path: Path) -> PilImage.Image:
+    with PilImage.open(path) as image:
+        return exif_transpose(image)
+
+
+def split_tags(caption: str, separator: str) -> list[str]:
+    if not caption:
+        return []
+    tags = (tag.strip() for tag in caption.split(separator))
+    return [tag for tag in tags if tag]
+
 
 @dataclass
 class Image:

@@ -43,3 +43,14 @@ def get_tag_separator() -> str:
     if insert_space_after_tag_separator:
         tag_separator += ' '
     return tag_separator
+
+
+def get_image_suffixes() -> list[str]:
+    formats = get_settings().value(
+        'image_list_file_formats',
+        defaultValue=DEFAULT_SETTINGS['image_list_file_formats'], type=str)
+    suffixes = []
+    for suffix in formats.split(','):
+        suffix = suffix.strip().lower()
+        suffixes.append(suffix if suffix.startswith('.') else '.' + suffix)
+    return suffixes

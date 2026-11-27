@@ -11,6 +11,10 @@ models.
 > caption profiles, modern captioners, and Windows launch helpers.
 > Full list: [`FORK_CHANGELOG.md`](FORK_CHANGELOG.md). Roadmap: [`Plan.md`](Plan.md).
 
+The optional [TagGUI WebUI](docs/WEBUI.md) serves the image browser, caption
+editor, and caption jobs from Windows. It can run as an installed web app
+on a phone over Tailscale HTTPS.
+
 <img src='images/screenshot-v1.25.0.png' alt='TagGUI screenshot' width='100%'>
 
 ## Features

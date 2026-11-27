@@ -17,8 +17,8 @@ from PySide6.QtWidgets import QMessageBox
 
 from auto_captioning.tag_utils import dedupe_tags
 from utils.dimension_cache import DimensionCache
-from utils.image import Image
-from utils.settings import DEFAULT_SETTINGS, get_settings
+from utils.image import Image, split_tags
+from utils.settings import get_image_suffixes
 from utils.tag_writer import TagWriter
 from utils.thumbnail_cache import ThumbnailCache
 from utils.utils import get_confirmation_dialog_reply, pluralize
@@ -138,10 +138,7 @@ class DirectoryLoadWorker(QThread):
         if str(text_file_path) in text_file_path_strings:
             caption = text_file_path.read_text(encoding='utf-8',
                                                errors='replace')
-            if caption:
-                tags = caption.split(self.tag_separator)
-                tags = [tag.strip() for tag in tags]
-                tags = [tag for tag in tags if tag]
+            tags = split_tags(caption, self.tag_separator)
         return Image(image_path, dimensions, tags)
 
 
@@ -268,18 +265,8 @@ class ImageListModel(QAbstractListModel):
         self._pending_thumbnails.clear()
         self.thumbnail_cache.clear()
         self.update_undo_and_redo_actions_requested.emit()
-        settings = get_settings()
-        image_suffixes_string = settings.value(
-            'image_list_file_formats',
-            defaultValue=DEFAULT_SETTINGS['image_list_file_formats'], type=str)
-        image_suffixes = []
-        for suffix in image_suffixes_string.split(','):
-            suffix = suffix.strip().lower()
-            if not suffix.startswith('.'):
-                suffix = '.' + suffix
-            image_suffixes.append(suffix)
         self._load_worker = DirectoryLoadWorker(
-            directory_path, self.tag_separator, image_suffixes,
+            directory_path, self.tag_separator, get_image_suffixes(),
             self.dimension_cache)
         self._load_worker.progress.connect(self.load_progress)
         self._load_worker.finished_loading.connect(self._on_load_finished)

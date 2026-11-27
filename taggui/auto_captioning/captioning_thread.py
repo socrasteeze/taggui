@@ -9,7 +9,7 @@ from time import perf_counter
 from PIL import UnidentifiedImageError
 from PySide6.QtCore import QModelIndex, QThread, Qt, Signal
 
-from auto_captioning.tag_utils import (read_keep_list, select_tags, tag_key,
+from auto_captioning.tag_utils import (merge_caption, read_keep_list, select_tags,
                                        tags_for_review)
 from models.image_list_model import ImageListModel
 from utils.enums import CaptionPosition
@@ -42,27 +42,7 @@ def add_caption_to_tags(tags: list[str], caption: str,
                         caption_position: CaptionPosition) -> list[str]:
     if caption_position == CaptionPosition.DO_NOT_ADD or not caption:
         return tags
-    tag_separator = get_tag_separator()
-    new_tags = caption.split(tag_separator)
-    if caption_position in (CaptionPosition.BEFORE_FIRST_TAG,
-                            CaptionPosition.AFTER_LAST_TAG):
-        # Tagging an image again must not repeat the tags it already has.
-        existing_keys = {tag_key(tag) for tag in tags}
-        new_tags = [tag for tag in new_tags
-                    if tag_key(tag) not in existing_keys]
-    tags = tags.copy()
-    if caption_position == CaptionPosition.BEFORE_FIRST_TAG:
-        tags[:0] = new_tags
-    elif caption_position == CaptionPosition.AFTER_LAST_TAG:
-        tags.extend(new_tags)
-    elif caption_position == CaptionPosition.OVERWRITE_FIRST_TAG:
-        if tags:
-            tags[:1] = new_tags
-        else:
-            tags = new_tags
-    elif caption_position == CaptionPosition.OVERWRITE_ALL_TAGS:
-        tags = new_tags
-    return tags
+    return merge_caption(tags, caption, caption_position, get_tag_separator())
 
 
 def format_duration(seconds: float) -> str:

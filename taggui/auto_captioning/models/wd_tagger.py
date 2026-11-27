@@ -3,17 +3,20 @@
 import csv
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import huggingface_hub
 import numpy as np
 from PIL import Image as PilImage
 from onnxruntime import InferenceSession
 
-import auto_captioning.captioning_thread as captioning_thread
 from auto_captioning.auto_captioning_model import AutoCaptioningModel
 from auto_captioning.tag_utils import (KAOMOJIS, get_onnx_providers,
                                        get_tags_to_exclude, mcut_threshold)
 from utils.image import Image
+
+if TYPE_CHECKING:
+    from auto_captioning.captioning_thread import CaptioningThread
 
 class WdTaggerModel:
     def __init__(self, model_id: str, providers: list | None = None):
@@ -116,7 +119,7 @@ class WdTagger(AutoCaptioningModel):
     image_mode = 'RGBA'
 
     def __init__(self,
-                 captioning_thread_: 'captioning_thread.CaptioningThread',
+                 captioning_thread_: 'CaptioningThread',
                  caption_settings: dict):
         super().__init__(captioning_thread_, caption_settings)
         self.wd_tagger_settings = self.caption_settings['wd_tagger_settings']

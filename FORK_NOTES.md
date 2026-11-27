@@ -15,6 +15,10 @@ actually landed and where.
 
 - `Plan.md` — the modernization roadmap.
 - `FORK_CHANGELOG.md` — user-facing summary of landed fork enhancements.
+- `taggui/webui/`, `start_webui.bat`, `requirements-webui.txt`,
+  `webui_config.example.json`, and `docs/WEBUI.md` — optional FastAPI
+  server, static PWA, and Windows/Tailscale setup. `tests/test_webui.py`
+  exercises the API with synthetic images and model doubles.
 - `run.bat` — Windows bootstrap: creates/updates a venv, installs
   `requirements.txt`, pins `HF_HOME` to the local SSD cache, launches the app
   (`run.bat update` / `-u` forces a reinstall). Self-repairing: it pins the
@@ -61,7 +65,8 @@ actually landed and where.
   split out because none of it needs torch, which keeps it testable in CI.
 - `taggui/auto_captioning/tag_utils.py` — `KAOMOJIS`, `get_onnx_providers`
   and `get_tags_to_exclude`, shared by both taggers. They used to live in
-  `wd_tagger.py`, which cannot be imported without torch.
+  `wd_tagger.py`, which cannot be imported without torch. The caption merge
+  rules here are shared by the desktop captioning thread and the WebUI worker.
 - `taggui/utils/onnx_preprocess.py` — interpreter for the `preprocess.json`
   that deepghs ONNX exports ship. **A mistake here yields wrong tags rather
   than an error**, so it is pinned against the reference implementation by
@@ -117,7 +122,8 @@ actually landed and where.
 - `taggui/auto_captioning/captioning_thread.py` — prefetch, tagger batching
   with a configurable size, and the group-heading guard.
 - `taggui/auto_captioning/auto_captioning_model.py` — lazily resolved auto
-  class, compat dtype argument, `minimum_transformers_version` gate.
+  class, compat dtype argument, `minimum_transformers_version` gate,
+  headless imports, shared EXIF image loading.
 - `taggui/auto_captioning/models/wd_tagger.py` — batch generate; the ONNX
   provider and tag helpers moved to `tag_utils.py`.
 - `taggui/auto_captioning/models/joycaption.py` — tag-grounded prompts.
@@ -126,9 +132,13 @@ actually landed and where.
 - `taggui/auto_captioning/models_list.py` — `RECOMMENDED_MODELS` /
   `LEGACY_MODELS` groups; routing is data (`get_model_class_location`) with
   classes imported on demand.
-- `taggui/utils/settings.py` — new defaults (profile, autocomplete mode, etc.).
+- `taggui/auto_captioning/models/phi_3_vision.py` — type-only Qt thread import.
+- `taggui/utils/settings.py` — new defaults (profile, autocomplete mode, etc.)
+  and shared image extension parsing.
 - `taggui/utils/image.py` — `token_count` / `caption` caches and
-  `invalidate_caches()`; the thumbnail moved to `ThumbnailCache`.
+  `invalidate_caches()`; the thumbnail moved to `ThumbnailCache`. Shared
+  tag splitting and EXIF image loading.
+- `.gitignore` — local WebUI config and cache.
 - `taggui/utils/tag_vocab.py` — `get_names_in_categories()` for the
   Illustrious reorder; one-character prefix suggestions.
 - `requirements.txt` — `transformers==4.57.6`.

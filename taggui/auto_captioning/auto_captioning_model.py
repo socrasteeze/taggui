@@ -2,21 +2,23 @@ import gc
 import re
 from contextlib import nullcontext
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 from PIL import Image as PilImage
-from PIL.ImageOps import exif_transpose
 from transformers import AutoProcessor, BatchFeature, BitsAndBytesConfig
 from transformers.utils.import_utils import is_torch_bf16_gpu_available
 
-import auto_captioning.captioning_thread as captioning_thread
 from auto_captioning.transformers_compat import (get_dtype_arguments,
                                                  get_image_text_model_class,
                                                  get_version_error_message,
                                                  is_version_at_least)
 from utils.enums import CaptionDevice
-from utils.image import Image
+from utils.image import Image, load_oriented_image
+
+if TYPE_CHECKING:
+    from auto_captioning.captioning_thread import CaptioningThread
 
 
 def replace_template_variable(match: re.Match, image: Image) -> str:
@@ -57,7 +59,7 @@ class AutoCaptioningModel:
     image_mode = 'RGB'
 
     def __init__(self,
-                 captioning_thread_: 'captioning_thread.CaptioningThread',
+                 captioning_thread_: 'CaptioningThread',
                  caption_settings: dict):
         self.thread = captioning_thread_
         self.thread_parent = captioning_thread_.parent()
@@ -231,11 +233,8 @@ class AutoCaptioningModel:
         return text
 
     def load_image(self, image: Image) -> PilImage:
-        pil_image = PilImage.open(image.path)
-        # Rotate the image according to the orientation tag.
-        pil_image = exif_transpose(pil_image)
-        pil_image = pil_image.convert(self.image_mode)
-        return pil_image
+        with load_oriented_image(image.path) as pil_image:
+            return pil_image.convert(self.image_mode)
 
     def get_model_inputs(self, image_prompt: str,
                          image: Image) -> BatchFeature | dict | np.ndarray:

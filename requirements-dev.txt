@@ -2,6 +2,8 @@
 # pure-logic, Qt-model and tagger layers, which run headless in seconds.
 # Loading model weights is verified on hardware, not in CI.
 pytest==8.4.2
+-r requirements-webui.txt
+httpx2==2.16.2
 
 # Runtime dependencies the tested modules actually import.
 ExifRead==3.5.1
