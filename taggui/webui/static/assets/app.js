@@ -23,6 +23,7 @@ const state = {
 const pageSize = 48;
 const activeStates = ['loading', 'running', 'canceling'];
 const jobForm = byId('job-form');
+const captionPreset = byId('caption-preset');
 const captionInput = byId('caption');
 const picker = {
   dialog: byId('folder-picker'), listing: null, back: [], request: 0, session: 0,
@@ -554,6 +555,7 @@ async function pollJob() {
 function settingsFrom(container) {
   const settings = {};
   for (const input of container.querySelectorAll('input, select, textarea')) {
+    if (!input.name) continue;
     const value = input.type === 'checkbox' ? input.checked
       : input.type === 'number' ? input.valueAsNumber : input.value;
     settings[input.name] = value;
@@ -607,9 +609,27 @@ function modelChanged() {
   byId('tagger-panel').hidden = !model?.tagger;
 }
 
+function applyCaptionPreset() {
+  if (!captionPreset.value) return;
+  const {generation_parameters, ...fields} = state.settings.caption_presets[captionPreset.value];
+  for (const [name, value] of Object.entries({...fields, ...generation_parameters})) {
+    const input = jobForm.elements[name];
+    if (input.type === 'checkbox') input.checked = value;
+    else input.value = value;
+  }
+  modelChanged();
+}
+
+function updatePresetPrompt() {
+  if (!captionPreset.value) return;
+  const {hair_mode, glasses_mode, prompt} = jobForm.elements;
+  prompt.value = state.settings.caption_prompts[hair_mode.value][glasses_mode.value];
+}
+
 async function connect() {
   const settings = await api('settings');
   state.settings = settings;
+  for (const name of Object.keys(settings.caption_presets)) captionPreset.add(new Option(name, name));
   const models = jobForm.elements.model_id;
   models.add(new Option('Select Model', ''));
   const groups = ['Recommended', 'Legacy'].map((name) => {
@@ -731,6 +751,9 @@ byId('show-job').addEventListener('click', () => {
   panel.scrollIntoView();
 });
 jobForm.elements.model_id.addEventListener('change', modelChanged);
+captionPreset.addEventListener('change', applyCaptionPreset);
+jobForm.elements.hair_mode.addEventListener('change', updatePresetPrompt);
+jobForm.elements.glasses_mode.addEventListener('change', updatePresetPrompt);
 byId('back').addEventListener('click', () => {
   if (!mayLeaveCaption()) return;
   const name = 'Open ' + state.current.path;

@@ -5,12 +5,15 @@ from io import BytesIO
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from utils.enums import CaptionPosition
+from utils import caption_presets
+from utils.caption_presets import KREA_MODEL_ID, apply_caption_preset, build_character_prompt
+from utils.enums import CaptionDevice, CaptionPosition
 from webui import __main__ as launcher, folders, jobs
 from webui.app import create_app
 from webui.files import DatasetFiles, FolderTimeout
@@ -65,6 +68,31 @@ def test_auth_query_cookie_and_no_store(dataset):
                         headers={'Origin': 'https://testserver'})
     assert login.status_code == 204
     assert client.get('/api/settings').status_code == 200
+
+
+def test_caption_presets_in_authenticated_settings(dataset, client):
+    _, files = dataset
+    assert TestClient(create_app(files, TOKEN)).get('/api/settings').status_code == 401
+    response = client.get('/api/settings')
+    assert response.status_code == 200
+    settings = response.json()
+    presets = settings['caption_presets']
+    assert set(presets) == {
+        'Krea Character - Hair Describe',
+        'Krea Character - Hair Omit',
+        'Krea Character - Hairstyle Only',
+    }
+    for name, preset in presets.items():
+        assert preset == apply_caption_preset({}, name)
+        jobs.CaptionSettings.model_validate(preset)
+    assert [model for model in settings['models'] if model['id'] == KREA_MODEL_ID] == [
+        {'id': KREA_MODEL_ID, 'tagger': False, 'legacy': False},
+    ]
+    assert settings['caption_prompts'] == {
+        hair: {glasses: build_character_prompt(hair, glasses)
+               for glasses in ('describe', 'omit')}
+        for hair in ('describe', 'omit', 'hairstyle')
+    }
 
 
 @pytest.mark.parametrize('relative', [
@@ -431,9 +459,68 @@ def test_caption_job_reuses_model_and_continues_after_error(dataset, client, mon
     assert done['errors'] == [{'path': 'bad.png', 'message': 'Synthetic decode error.'}]
     assert len(loaded) == 1
     assert loaded[0]['generation_parameters']['max_new_tokens'] == 55
+    assert loaded[0]['trigger'] == ''
+    assert loaded[0]['hair_mode'] == loaded[0]['glasses_mode'] == 'describe'
+    assert loaded[0]['leak_cleanup'] is False
     assert (root / 'a.txt').read_text(encoding='utf-8') == 'existing_tag, keep, a output'
     assert (root / 'z.txt').read_text(encoding='utf-8') == 'existing tag, a output'
     assert not (root / 'bad.txt').exists()
+
+
+@pytest.mark.parametrize('field', ['hair_mode', 'glasses_mode'])
+def test_caption_job_rejects_invalid_appearance_mode(client, field):
+    response = start_job(client, model_id=KREA_MODEL_ID, **{field: 'invalid'})
+    assert response.status_code == 422
+    assert response.json()['detail'][0]['loc'] == ['body', 'settings', field]
+
+
+@pytest.mark.parametrize(('trigger', 'model_prefix', 'expected_prefix'), [
+    (' krea01 ', 'krea01, krea01, ', 'krea01, '),
+    ('', '', ''),
+])
+def test_krea_job_postprocesses_caption(dataset, client, monkeypatch, trigger,
+                                       model_prefix, expected_prefix):
+    torch = pytest.importorskip('torch')
+    model_class = jobs.get_model_class(KREA_MODEL_ID)
+    root, _ = dataset
+    make_image(root / 'sample.png')
+    eyewear = 'The subject wears glasses.'
+    scene = 'The subject walks.'
+
+    def normalize_appearance(appearance):
+        assert appearance == {'hair': 'omit', 'glasses': 'omit'}
+        return appearance
+
+    lds = SimpleNamespace(
+        normalize_appearance=normalize_appearance,
+        caption_has_identity_leak=lambda text, appearance: eyewear in text,
+        drop_identity_sentences=lambda text, appearance: text.replace(eyewear, '').strip(),
+    )
+    monkeypatch.setattr(caption_presets, '_load_lds', lambda root: (lds, None))
+
+    class FakeKreaModel(model_class):
+        def get_error_message(self):
+            return None
+
+        def load_processor_and_model(self):
+            self.model = SimpleNamespace(generate=lambda **kwargs: torch.tensor([[0, 1]]))
+            self.processor = SimpleNamespace(
+                tokenizer=object(),
+                batch_decode=lambda *args, **kwargs: [f'{model_prefix}{eyewear} {scene}'],
+            )
+
+        def get_model_inputs(self, prompt, image):
+            self.input_length = 1
+            return {}
+
+    monkeypatch.setattr(jobs, 'get_model_class', lambda _: FakeKreaModel)
+    preset = apply_caption_preset({}, 'Krea Character - Hair Omit')
+    preset.update(trigger=trigger, glasses_mode='omit', device=CaptionDevice.CPU)
+    assert start_job(client, **preset).status_code == 202
+    done = wait_for_job(client)
+    assert done['status'] == 'completed'
+    assert done['errors'] == []
+    assert (root / 'sample.txt').read_text(encoding='utf-8') == expected_prefix + scene
 
 
 def test_caption_job_cancel_and_preview(dataset, client, monkeypatch):

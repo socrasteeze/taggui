@@ -1,18 +1,25 @@
 import logging
 from pathlib import Path
 from threading import Event, Lock, Thread
+from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
 
 from auto_captioning.models_list import (MODELS, get_model_class,
                                          is_group_separator)
+from utils.caption_presets import CAPTION_PRESETS
 from utils.enums import CaptionDevice, CaptionPosition
 
 from .files import DatasetFiles
 
 
-MODEL_IDS = tuple(model for model in MODELS if not is_group_separator(model))
+MODEL_IDS = tuple(dict.fromkeys([
+    *(model for model in MODELS if not is_group_separator(model)),
+    *(preset['model_id'] for preset in CAPTION_PRESETS.values()),
+]))
+HairMode = Literal['describe', 'omit', 'hairstyle']
+GlassesMode = Literal['describe', 'omit']
 logger = logging.getLogger('uvicorn.error')
 
 
@@ -48,6 +55,10 @@ class TaggerSettings(BaseModel, extra='forbid'):
 class CaptionSettings(BaseModel, extra='forbid'):
     model_id: str
     prompt: str = ''
+    trigger: str = ''
+    hair_mode: HairMode = 'describe'
+    glasses_mode: GlassesMode = 'describe'
+    leak_cleanup: bool = False
     caption_start: str = ''
     caption_position: CaptionPosition = CaptionPosition.BEFORE_FIRST_TAG
     device: CaptionDevice = CaptionDevice.GPU

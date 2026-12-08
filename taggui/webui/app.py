@@ -2,6 +2,7 @@ from hashlib import sha256
 from pathlib import Path
 from secrets import compare_digest
 from time import monotonic
+from typing import get_args
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -10,12 +11,14 @@ from PIL import Image as PilImage
 from pydantic import BaseModel, Field
 
 from auto_captioning.models_list import LEGACY_MODELS, is_tagger_model_id
+from utils.caption_presets import (CAPTION_PRESETS, apply_caption_preset,
+                                   build_character_prompt)
 from utils.enums import CaptionDevice, CaptionPosition
 from utils.image import split_tags
 
 from .files import CaptionChanged, DatasetFiles, FolderTimeout, PathDenied
 from .folders import FolderChoice, FolderHistory, browse_directory, folder_io
-from .jobs import CaptionJobs, JobBusy, JobRequest, MODEL_IDS
+from .jobs import CaptionJobs, GlassesMode, HairMode, JobBusy, JobRequest, MODEL_IDS
 
 
 STATIC = Path(__file__).with_name('static')
@@ -136,6 +139,13 @@ def create_app(files: DatasetFiles, token: str, *, state_path: Path | None = Non
                         'legacy': model in LEGACY_MODELS} for model in MODEL_IDS],
             'positions': {position.name: position.value for position in CaptionPosition},
             'devices': [device.value for device in CaptionDevice],
+            'caption_presets': {name: apply_caption_preset({}, name)
+                                for name in CAPTION_PRESETS},
+            'caption_prompts': {
+                hair: {glasses: build_character_prompt(hair, glasses)
+                       for glasses in get_args(GlassesMode)}
+                for hair in get_args(HairMode)
+            },
         }
 
     @api.get('/drives')

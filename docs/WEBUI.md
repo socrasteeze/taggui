@@ -123,6 +123,19 @@ New-NetFirewallRule -DisplayName 'TagGUI WebUI over Tailscale' -Direction Inboun
   takes effect when the current model call returns. Captions already saved
   remain on disk. **Job Log** lists image errors and the job continues.
 
+### Krea character presets
+
+In **Caption Job**, select a **Krea Character** preset to load the model,
+prompt, and generation settings used by the desktop app. The three presets
+set different hair policies. They start with **Overwrite all tags** as the
+caption position. You can edit the settings before you run the job.
+
+Changing **Hair** or **Glasses** rebuilds the prompt while a Krea preset is
+selected. Select **Custom** to keep the current settings and turn off prompt
+rebuilding. Enter a **Trigger Word** to prefix each generated caption once.
+**Identity Leak Cleanup** uses the local LoRA Dataset Studio (LDS) cleanup
+rules. If LDS is unavailable, captioning continues without cleanup.
+
 Run the synthetic WebUI and desktop tests with
 `venv\Scripts\python.exe -m pytest -q` after installing
 `requirements-dev.txt`.

@@ -218,3 +218,7 @@ body:has(.folder-picker[open]) { overflow: hidden; }
   .grid:is([data-columns="5"], [data-columns="6"]) .tile-footer { justify-content: center; }
   .preview img { max-height: 55svh; }
 }
+
+@media (max-width: 420px) {
+  .caption-job-settings { grid-template-columns: minmax(0, 1fr); }
+}

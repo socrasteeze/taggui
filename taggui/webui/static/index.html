@@ -75,9 +75,25 @@
           <details id="job-panel" class="job-panel">
             <summary>Caption Job <span id="job-indicator"></span></summary>
             <form id="job-form">
-              <div class="form-grid">
+              <div class="form-grid caption-job-settings">
+                <label class="wide">Preset <select id="caption-preset"><option value="">Custom</option></select></label>
                 <label class="wide">Model <select name="model_id" required></select></label>
                 <label class="wide">Prompt <textarea name="prompt" rows="2"></textarea></label>
+                <label class="wide">Trigger Word (Optional) <input name="trigger" type="text" autocapitalize="off" spellcheck="false"></label>
+                <label>Hair
+                  <select name="hair_mode">
+                    <option value="describe">Describe</option>
+                    <option value="omit">Omit</option>
+                    <option value="hairstyle">Hairstyle Only</option>
+                  </select>
+                </label>
+                <label>Glasses
+                  <select name="glasses_mode">
+                    <option value="describe">Describe</option>
+                    <option value="omit">Omit</option>
+                  </select>
+                </label>
+                <label class="check wide"><input name="leak_cleanup" type="checkbox"> Identity Leak Cleanup</label>
                 <label class="wide">Start Caption With <input name="caption_start" type="text"></label>
                 <label>Caption Position <select name="caption_position"></select></label>
                 <label>Device <select name="device"></select></label>
