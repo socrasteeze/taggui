@@ -14,6 +14,7 @@ from auto_captioning.transformers_compat import (get_dtype_arguments,
                                                  get_image_text_model_class,
                                                  get_version_error_message,
                                                  is_version_at_least)
+from utils.caption_presets import postprocess_caption
 from utils.enums import CaptionDevice
 from utils.image import Image, load_oriented_image
 
@@ -330,5 +331,20 @@ class AutoCaptioningModel:
                 **additional_generation_parameters)
         caption = self.get_caption_from_generated_tokens(generated_token_ids,
                                                          image_prompt)
-        console_output_caption = caption
-        return caption, console_output_caption
+        trigger = self.caption_settings.get('trigger', '').strip()
+        leak_cleanup = self.caption_settings.get('leak_cleanup', False)
+        if not (trigger or leak_cleanup):
+            return caption, caption
+        caption, info = postprocess_caption(
+            caption, trigger, self.caption_settings.get('hair_mode', 'describe'),
+            leak_cleanup,
+            glasses_mode=self.caption_settings.get('glasses_mode', 'describe'))
+        console_lines = [caption] if caption else []
+        if info['leak_detected']:
+            message = 'Identity leak detected.'
+            if info['cleaned']:
+                message += ' Cleanup changed the caption.'
+            console_lines.append(message)
+        if info['warning']:
+            console_lines.append(f'Warning: {info["warning"]}')
+        return caption, '\n'.join(console_lines)

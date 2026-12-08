@@ -4,8 +4,8 @@ from pathlib import Path
 from PySide6.QtCore import QModelIndex, Qt, Signal, Slot
 from PySide6.QtGui import QFontMetrics, QTextCursor
 from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QDockWidget,
-                               QFileDialog, QFormLayout, QFrame, QHBoxLayout,
-                               QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QFileDialog, QFormLayout, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QProgressBar, QScrollArea, QStyle, QVBoxLayout,
                                QWidget)
 
@@ -16,6 +16,8 @@ from auto_captioning.models_list import (MODELS, is_group_separator,
 from dialogs.caption_multiple_images_dialog import CaptionMultipleImagesDialog
 from models.image_list_model import ImageListModel
 from utils.big_widgets import TallPushButton
+from utils.caption_presets import (CAPTION_PRESETS, apply_caption_preset,
+                                   build_character_prompt)
 from utils.enums import CaptionDevice, CaptionPosition
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
 from utils.settings_widgets import (FocusedScrollSettingsComboBox,
@@ -29,6 +31,8 @@ from widgets.image_list import ImageList
 
 # First entry of the cross-check model list.
 NO_CROSS_CHECK = 'None'
+HAIR_MODES = {'Describe': 'describe', 'Omit': 'omit',
+              'Hairstyle only': 'hairstyle'}
 
 
 def set_text_edit_height(text_edit: QPlainTextEdit, line_count: int):
@@ -67,6 +71,10 @@ class CaptionSettingsForm(QVBoxLayout):
             QFormLayout.RowWrapPolicy.WrapAllRows)
         basic_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        self.preset_combo_box = FocusedScrollSettingsComboBox(
+            key='caption_preset', default='Custom')
+        self.preset_combo_box.addItems(['Custom', *CAPTION_PRESETS])
+        self.preset_combo_box.setToolTip('Load editable caption settings.')
         self.model_combo_box = FocusedScrollSettingsComboBox(key='model_id')
         # `setEditable()` must be called before `addItems()` to preserve any
         # custom model that was set.
@@ -77,6 +85,22 @@ class CaptionSettingsForm(QVBoxLayout):
         self._disable_group_separators()
         self.prompt_text_edit = SettingsPlainTextEdit(key='prompt')
         set_text_edit_height(self.prompt_text_edit, 4)
+        self.trigger_line_edit = SettingsLineEdit(key='preset_trigger')
+        self.trigger_line_edit.setClearButtonEnabled(True)
+        self.trigger_line_edit.setToolTip('Add a trigger before each caption.')
+        self.hair_mode_combo_box = FocusedScrollSettingsComboBox(
+            key='preset_hair_mode', default='Describe')
+        self.hair_mode_combo_box.addItems(list(HAIR_MODES))
+        self.hair_mode_combo_box.setToolTip(
+            'Set the hair policy for cleanup and Krea prompts.')
+        self.glasses_mode_combo_box = FocusedScrollSettingsComboBox(
+            key='preset_glasses_mode', default='Describe')
+        self.glasses_mode_combo_box.addItems(['Describe', 'Omit'])
+        self.leak_cleanup_check_box = SettingsBigCheckBox(
+            key='preset_leak_cleanup', default=False,
+            text='Identity leak cleanup')
+        self.leak_cleanup_check_box.setToolTip(
+            'Remove identifying details from captions.')
         self.caption_start_line_edit = SettingsLineEdit(key='caption_start')
         self.caption_start_line_edit.setClearButtonEnabled(True)
         self.caption_position_combo_box = FocusedScrollSettingsComboBox(
@@ -116,9 +140,25 @@ class CaptionSettingsForm(QVBoxLayout):
             QLabel('Ground JoyCaption on existing tags'))
         joycaption_grounding_layout.addWidget(
             self.joycaption_tag_grounding_check_box)
+        basic_settings_form.addRow('Preset', self.preset_combo_box)
         basic_settings_form.addRow('Model', self.model_combo_box)
         self.prompt_label = QLabel('Prompt')
         basic_settings_form.addRow(self.prompt_label, self.prompt_text_edit)
+        self.trigger_label = QLabel('Trigger word (optional)')
+        basic_settings_form.addRow(self.trigger_label, self.trigger_line_edit)
+        self.hair_mode_label = QLabel('Hair')
+        self.glasses_mode_label = QLabel('Glasses')
+        self.hair_mode_label.setBuddy(self.hair_mode_combo_box)
+        self.glasses_mode_label.setBuddy(self.glasses_mode_combo_box)
+        appearance_layout = QGridLayout()
+        appearance_layout.addWidget(self.hair_mode_label, 0, 0)
+        appearance_layout.addWidget(self.glasses_mode_label, 0, 1)
+        appearance_layout.addWidget(self.hair_mode_combo_box, 1, 0)
+        appearance_layout.addWidget(self.glasses_mode_combo_box, 1, 1)
+        appearance_layout.setColumnStretch(0, 1)
+        appearance_layout.setColumnStretch(1, 1)
+        basic_settings_form.addRow(appearance_layout)
+        basic_settings_form.addRow(self.leak_cleanup_check_box)
         self.caption_start_label = QLabel('Start caption with')
         basic_settings_form.addRow(self.caption_start_label,
                                    self.caption_start_line_edit)
@@ -269,7 +309,7 @@ class CaptionSettingsForm(QVBoxLayout):
         bad_forced_words_form.addRow('Include in caption',
                                      self.forced_words_line_edit)
         self.min_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
-            key='min_new_tokens', default=1, minimum=1, maximum=999)
+            key='min_new_tokens', default=1, minimum=0, maximum=999)
         self.max_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
             key='max_new_tokens', default=100, minimum=1, maximum=999)
         self.beam_count_spin_box = FocusedScrollSettingsSpinBox(
@@ -295,6 +335,17 @@ class CaptionSettingsForm(QVBoxLayout):
             key='no_repeat_ngram_size', default=3, minimum=0, maximum=5)
         self.gpu_index_spin_box = FocusedScrollSettingsSpinBox(
             key='gpu_index', default=0, minimum=0, maximum=9)
+        self.generation_parameter_spin_boxes = {
+            'min_new_tokens': self.min_new_token_count_spin_box,
+            'max_new_tokens': self.max_new_token_count_spin_box,
+            'num_beams': self.beam_count_spin_box,
+            'length_penalty': self.length_penalty_spin_box,
+            'temperature': self.temperature_spin_box,
+            'top_k': self.top_k_spin_box,
+            'top_p': self.top_p_spin_box,
+            'repetition_penalty': self.repetition_penalty_spin_box,
+            'no_repeat_ngram_size': self.no_repeat_ngram_size_spin_box,
+        }
         advanced_settings_form.addRow(bad_forced_words_form)
         advanced_settings_form.addRow(HorizontalLine())
         advanced_settings_form.addRow('Minimum tokens',
@@ -336,14 +387,57 @@ class CaptionSettingsForm(QVBoxLayout):
         # Make sure the minimum new token count is less than or equal to the
         # maximum new token count.
         self.min_new_token_count_spin_box.valueChanged.connect(
-            self.max_new_token_count_spin_box.setMinimum)
+            lambda count: self.max_new_token_count_spin_box.setMinimum(
+                max(1, count)))
         self.max_new_token_count_spin_box.valueChanged.connect(
             self.min_new_token_count_spin_box.setMaximum)
+        self.preset_combo_box.currentTextChanged.connect(self.apply_preset)
+        self.hair_mode_combo_box.currentTextChanged.connect(
+            self.update_preset_prompt)
+        self.glasses_mode_combo_box.currentTextChanged.connect(
+            self.update_preset_prompt)
 
         self.show_settings_for_model(self.model_combo_box.currentText())
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
         if not self.is_bitsandbytes_available:
             self.load_in_4_bit_check_box.setChecked(False)
+
+    @Slot(str)
+    def apply_preset(self, preset_name: str):
+        if preset_name not in CAPTION_PRESETS:
+            return
+        preset = apply_caption_preset({}, preset_name)
+        self.model_combo_box.setCurrentText(preset['model_id'])
+        self.trigger_line_edit.setText(preset['trigger'])
+        self.hair_mode_combo_box.setCurrentText(next(
+            label for label, mode in HAIR_MODES.items()
+            if mode == preset['hair_mode']))
+        self.glasses_mode_combo_box.setCurrentText(preset['glasses_mode'].title())
+        self.prompt_text_edit.setPlainText(preset['prompt'])
+        self.leak_cleanup_check_box.setChecked(preset['leak_cleanup'])
+        self.caption_start_line_edit.setText(preset['caption_start'])
+        self.caption_position_combo_box.setCurrentText(
+            preset['caption_position'])
+        self.load_in_4_bit_check_box.setChecked(preset['load_in_4_bit'])
+        self.remove_tag_separators_check_box.setChecked(
+            preset['remove_tag_separators'])
+        self.joycaption_tag_grounding_check_box.setChecked(
+            preset['joycaption_tag_grounding'])
+        self.bad_words_line_edit.setText(preset['bad_words'])
+        self.forced_words_line_edit.setText(preset['forced_words'])
+        generation_parameters = preset['generation_parameters']
+        for name, spin_box in self.generation_parameter_spin_boxes.items():
+            spin_box.setValue(generation_parameters[name])
+        self.use_sampling_check_box.setChecked(
+            generation_parameters['do_sample'])
+
+    @Slot()
+    def update_preset_prompt(self):
+        if self.preset_combo_box.currentText() in CAPTION_PRESETS:
+            self.prompt_text_edit.setPlainText(
+                build_character_prompt(
+                    HAIR_MODES[self.hair_mode_combo_box.currentText()],
+                    self.glasses_mode_combo_box.currentText().lower()))
 
     @Slot()
     def choose_keep_list_file(self):
@@ -394,6 +488,13 @@ class CaptionSettingsForm(QVBoxLayout):
         non_wd_tagger_widgets = [
             self.prompt_label,
             self.prompt_text_edit,
+            self.trigger_label,
+            self.trigger_line_edit,
+            self.hair_mode_label,
+            self.hair_mode_combo_box,
+            self.glasses_mode_label,
+            self.glasses_mode_combo_box,
+            self.leak_cleanup_check_box,
             self.caption_start_label,
             self.caption_start_line_edit,
             self.device_label,
@@ -441,6 +542,10 @@ class CaptionSettingsForm(QVBoxLayout):
         return {
             'model_id': self.model_combo_box.currentText(),
             'prompt': self.prompt_text_edit.toPlainText(),
+            'trigger': self.trigger_line_edit.text(),
+            'hair_mode': HAIR_MODES[self.hair_mode_combo_box.currentText()],
+            'glasses_mode': self.glasses_mode_combo_box.currentText().lower(),
+            'leak_cleanup': self.leak_cleanup_check_box.isChecked(),
             'caption_start': self.caption_start_line_edit.text(),
             'caption_position': self.caption_position_combo_box.currentText(),
             'device': self.device_combo_box.currentText(),
@@ -451,17 +556,9 @@ class CaptionSettingsForm(QVBoxLayout):
             'bad_words': self.bad_words_line_edit.text(),
             'forced_words': self.forced_words_line_edit.text(),
             'generation_parameters': {
-                'min_new_tokens': self.min_new_token_count_spin_box.value(),
-                'max_new_tokens': self.max_new_token_count_spin_box.value(),
-                'num_beams': self.beam_count_spin_box.value(),
-                'length_penalty': self.length_penalty_spin_box.value(),
                 'do_sample': self.use_sampling_check_box.isChecked(),
-                'temperature': self.temperature_spin_box.value(),
-                'top_k': self.top_k_spin_box.value(),
-                'top_p': self.top_p_spin_box.value(),
-                'repetition_penalty': self.repetition_penalty_spin_box.value(),
-                'no_repeat_ngram_size':
-                    self.no_repeat_ngram_size_spin_box.value()
+                **{name: spin_box.value() for name, spin_box
+                   in self.generation_parameter_spin_boxes.items()},
             },
             'wd_tagger_settings': {
                 'show_probabilities':

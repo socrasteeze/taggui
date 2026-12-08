@@ -50,7 +50,15 @@ class Qwen3Vl(AutoCaptioningModel):
         model_inputs = self.processor(
             text=[text], images=[pil_image], return_tensors='pt',
             padding=True)
+        self.input_length = model_inputs['input_ids'].shape[1]
         return model_inputs.to(self.device, **self.dtype_argument)
+
+    def get_caption_from_generated_tokens(
+            self, generated_token_ids: torch.Tensor, image_prompt: str) -> str:
+        # Decoding strips chat markers, so matching the prompt string cannot
+        # reliably remove the input from the full decoder-only token sequence.
+        continuation = generated_token_ids[:, self.input_length:]
+        return super().get_caption_from_generated_tokens(continuation, '')
 
     def get_captioning_message(self, are_multiple_images_selected: bool,
                                captioning_start_datetime: datetime) -> str:

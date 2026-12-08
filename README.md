@@ -150,6 +150,17 @@ use it, but subsequent generations will be much faster.
 
 ### Captioning parameters
 
+Choose a Krea character preset to load editable model, prompt, and generation
+settings. Use `Hair` and `Glasses` to change the Krea prompt and the cleanup
+policy. `Glasses` follows the Lora Dataset Studio (LDS) appearance rule.
+`Describe` is the default and requests glasses or sunglasses as an accessory,
+including whether the subject wears them. `Omit` excludes eyewear and whether
+the subject wears it. With identity leak cleanup enabled, glasses count as a
+leak only in `Omit` mode. Eye colour counts as a leak in both modes.
+
+Leave `Trigger word (optional)` blank to omit the trigger prefix. The caption
+log reports identity leaks and cleanup warnings.
+
 `Prompt`: Instructions given to the captioning model.
 Prompt formats are handled automatically based on the selected model.
 You can use the following template variables to dynamically insert information
